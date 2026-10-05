@@ -1,6 +1,6 @@
 """Celery application for background job processing.
 
-Sơn Lộc WMS uses Celery to run connector sync operations asynchronously.
+Sentry WMS uses Celery to run connector sync operations asynchronously.
 The Flask API thread never blocks on external ERP calls -- warehouse
 scanners stay responsive while syncs run in the background.
 
@@ -61,10 +61,6 @@ celery_app.conf.beat_schedule = {
         "task": "jobs.cleanup_tasks.cleanup_dockd_idempotency",
         "schedule": 24 * 3600.0,
     },
-    "expiry-daily": {
-        "task": "jobs.expiry_tasks.daily_expiry_scan",
-        "schedule": 24 * 3600.0,
-    },
 }
 
 # Auto-discover task modules in the jobs package
@@ -73,4 +69,3 @@ celery_app.autodiscover_tasks(["jobs"], related_name="cleanup_tasks")
 
 # Import connector modules so they auto-register in worker processes
 import connectors.example  # noqa: E402, F401
-import jobs.expiry_tasks  # noqa: E402, F401
