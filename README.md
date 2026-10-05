@@ -1,7 +1,7 @@
-﻿<div align="center">
-  <img src="docs/assets/sentry-banner.png" alt="Sơn Lộc WMS" width="100%">
+<div align="center">
+  <img src="docs/assets/sentry-banner.png" alt="Sentry WMS" width="100%">
   
-  <p><em>Hệ thống quản lý kho Sơn Lộc — hỗ trợ máy quét mã vạch</em></p>
+  <p><em>Open-source warehouse management system built for barcode scanners</em></p>
 
   ![Version](https://img.shields.io/badge/version-1.37.0-8e2716)
   ![Tests](https://img.shields.io/badge/tests-2981%20passing-34a853)
@@ -9,18 +9,18 @@
   
   **[Documentation](https://hightower-systems.github.io/sentry-wms)** | **[API Reference](https://hightower-systems.github.io/sentry-wms/api-reference/)** | **[Releases](https://github.com/hightower-systems/sentry-wms/releases)**
 
-  <img src="docs/assets/sentry-preview.png" alt="Sơn Lộc WMS Screenshots" width="100%">
+  <img src="docs/assets/sentry-preview.png" alt="Sentry WMS Screenshots" width="100%">
 </div>
 
 ---
 
-# Sơn Lộc WMS
+# Sentry WMS
 
-**Hệ thống quản lý kho của công ty Sơn Lộc.**
+**Open-source warehouse management system built for e-commerce.**
 
-Sơn Lộc WMS là cầu nối giữa sàn kho và hệ thống nghiệp vụ. Kết nối quét mã vạch, lệnh pick và các biến động tồn kho với ERP / database doanh nghiệp đang dùng.
+Sentry is the link between the warehouse floor and your system of record. It connects barcode scans, pick tasks, and inventory movements to whatever database or ERP your business runs on.
 
-## Chức năng chính
+## What Sentry Does
 
 - **Receiving** - Scan PO barcodes, verify items, stage for put-away
 - **Put-Away** - Suggested bin placement, scan-to-confirm storage
@@ -33,9 +33,9 @@ Sơn Lộc WMS là cầu nối giữa sàn kho và hệ thống nghiệp vụ. K
 - **Inventory Adjustments** - Direct add/remove with reason tracking
 - **Connector Framework** - Pluggable ERP / commerce sync (orders, items, inventory, fulfillment) with encrypted credential vault, health dashboard, and circuit-breaker-protected outbound calls
 
-## Phạm vi
+## What Sentry Is Not
 
-Sơn Lộc WMS không phải ERP. Không quản lý đơn hàng / sản phẩm / khách hàng toàn phần. Kết nối hệ thống hiện có (NetSuite, QuickBooks, SAP, hoặc ERP có API) và xử lý lớp thực thi kho vật lý.
+Sentry is not an ERP. It does not manage orders, products, or customers. It connects to your existing systems (NetSuite, QuickBooks, SAP, or any ERP with an API) and handles the physical warehouse execution layer.
 
 ## Architecture
 
@@ -43,15 +43,15 @@ Sơn Lộc WMS không phải ERP. Không quản lý đơn hàng / sản phẩm /
 |-------|-----------|
 | Mobile App | React Native (Expo)  -  shared hooks (`useScreenError`), reusable components (`ScreenHeader`, `ModeSelector`, `ScanInput`) |
 | API | Python / Flask  -  `@with_db` middleware, `inventory_service` + `picking_service` service layer, `constants.py` status enums |
-| Database | PostgreSQL 16 (dev Docker) Â· PostgreSQL Cloud (prod) |
+| Database | PostgreSQL 16 (dev Docker) · PostgreSQL Cloud (prod) |
 | Admin Panel | React Web App  -  dark theme, warehouse context picker, `WarehouseContext` provider |
 
 ## Quick Start
 
 ```bash
 # Clone the repo
-git clone https://github.com/hightower-systems/Sơn Lộc-wms.git
-cd Sơn Lộc-wms
+git clone https://github.com/hightower-systems/sentry-wms.git
+cd sentry-wms
 
 # Copy environment config and generate required secrets
 cp .env.example .env
@@ -113,15 +113,15 @@ Built with React 19, Vite, React Router, and plain CSS. Dark theme with copper a
 ### Lookups
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/lookup/item/<barcode>` | Scan item â†’ details + bin locations |
-| GET | `/api/lookup/bin/<barcode>` | Scan bin â†’ contents with quantities |
+| GET | `/api/lookup/item/<barcode>` | Scan item → details + bin locations |
+| GET | `/api/lookup/bin/<barcode>` | Scan bin → contents with quantities |
 | GET | `/api/lookup/item/search?q=` | Text search items by SKU, name, UPC |
 | GET | `/api/lookup/bin/search?q=` | Text search bins by code |
 
 ### Receiving
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/receiving/po/<barcode>` | Scan PO â†’ lines with expected items |
+| GET | `/api/receiving/po/<barcode>` | Scan PO → lines with expected items |
 | POST | `/api/receiving/receive` | Submit received items to staging bin |
 | POST | `/api/receiving/cancel` | Undo receipts by receipt_ids (reverses inventory + PO lines) |
 
@@ -147,7 +147,7 @@ Built with React 19, Vite, React Router, and plain CSS. Dark theme with copper a
 ### Packing
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/packing/order/<barcode>` | Scan SO â†’ picked items to verify with weight |
+| GET | `/api/packing/order/<barcode>` | Scan SO → picked items to verify with weight |
 | POST | `/api/packing/verify` | Scan item barcode to verify during packing |
 | POST | `/api/packing/complete` | Mark order fully packed |
 
@@ -219,7 +219,7 @@ Built with React 19, Vite, React Router, and plain CSS. Dark theme with copper a
 
 ### Bin Types
 
-Sơn Lộc uses 3 bin types that control whether the pick algorithm can pull inventory:
+Sentry uses 3 bin types that control whether the pick algorithm can pull inventory:
 
 | Type | Pickable? | Purpose |
 |------|-----------|---------|
