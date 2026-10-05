@@ -150,11 +150,7 @@ describe('Tokens create-modal checkbox scope pickers (#159)', () => {
     expect(within(container).getByText('receipt.completed')).toBeInTheDocument();
     expect(within(container).getByText('ship.confirmed')).toBeInTheDocument();
 
-    // Endpoint slugs. Bind to the checkbox rather than the bare text:
-    // the customer-scoping hint lower in the same modal also prints
-    // "snapshot.inventory" (as the fallback when the catalog carries no
-    // customer_scoped_endpoints), so getByText finds two nodes and the
-    // assertion fails without either one being wrong.
+    // Endpoint slugs, bound to the checkbox by accessible name.
     expect(within(container).getByRole('checkbox', { name: 'events.poll' })).toBeInTheDocument();
     expect(within(container).getByRole('checkbox', { name: 'snapshot.inventory' })).toBeInTheDocument();
   });
