@@ -16,7 +16,6 @@ const ALL_FUNCTIONS = [
   { key: 'putaway', labelKey: 'users.fnPutAway' },
   { key: 'count', labelKey: 'users.fnCount' },
   { key: 'transfer', labelKey: 'users.fnTransfer' },
-  { key: 'map', labelKey: 'users.fnMap' },
   // Retail POS: the register gates login on this grant (ADMIN exempt). Grant it
   // to retail / customer-service accounts that should be able to sell.
   { key: 'sell', labelKey: 'users.fnSell' },
@@ -42,7 +41,7 @@ const ROLE_PRESETS = [
       'sales-orders', 'backorders', 'fraud', 'picking-tickets', 'picking-batches',
       'items', 'vendors', 'adjustments',
       'warehouses', 'bins', 'zones', 'preferred-bins',
-      'pallets', 'expiry', 'warehouse-simulation',
+      'pallets', 'expiry',
       'notifications', 'audit-log',
     ],
   },
@@ -50,17 +49,17 @@ const ROLE_PRESETS = [
     id: 'picker',
     labelKey: 'users.presetPicker',
     role: 'USER',
-    allowed_functions: ['pick', 'pack', 'ship', 'map'],
-    page_keys: ['dashboard', 'inventory', 'warehouse-simulation'],
+    allowed_functions: ['pick', 'pack', 'ship'],
+    page_keys: ['dashboard', 'inventory'],
   },
   {
     id: 'receiver',
     labelKey: 'users.presetReceiver',
     role: 'USER',
-    allowed_functions: ['receive', 'putaway', 'map'],
+    allowed_functions: ['receive', 'putaway'],
     page_keys: [
       'dashboard', 'inventory', 'purchase-orders', 'receiving', 'putaway',
-      'pallets', 'warehouse-simulation',
+      'pallets',
     ],
   },
 ];
@@ -71,7 +70,6 @@ const PAGE_GROUPS = [
     pages: [
       { key: 'dashboard', labelKey: 'nav.dashboard' },
       { key: 'inventory', labelKey: 'nav.inventory' },
-      { key: 'warehouse-simulation', labelKey: 'users.pageWarehouseSimulation' },
       { key: 'cycle-counts', labelKey: 'users.pageCycleCounts' },
       { key: 'count-approvals', labelKey: 'users.pageCountApprovals' },
     ],
@@ -137,7 +135,6 @@ const PAGE_GROUPS = [
     isOverride: true,
     pages: [
       { key: 'so-full-edit', labelKey: 'users.overrideSoFullEdit' },
-      { key: 'warehouse-map-edit', labelKey: 'users.overrideMapEdit' },
     ],
   },
 ];

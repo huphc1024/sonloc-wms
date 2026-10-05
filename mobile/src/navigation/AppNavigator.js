@@ -22,9 +22,6 @@ import PackScreen from '../screens/PackScreen';
 import ShipScreen from '../screens/ShipScreen';
 import CountScreen from '../screens/CountScreen';
 import TransferScreen from '../screens/TransferScreen';
-import MapScreen from '../screens/MapScreen';
-import ZoneMapScreen from '../screens/ZoneMapScreen';
-import RackMapScreen from '../screens/RackMapScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -84,9 +81,6 @@ export default function AppNavigator() {
               <Stack.Screen name="Ship" component={ShipScreen} />
               <Stack.Screen name="Count" component={CountScreen} />
               <Stack.Screen name="Transfer" component={TransferScreen} />
-              <Stack.Screen name="Map" component={MapScreen} />
-              <Stack.Screen name="ZoneMap" component={ZoneMapScreen} />
-              <Stack.Screen name="RackMap" component={RackMapScreen} />
             </>
           )
         ) : (
