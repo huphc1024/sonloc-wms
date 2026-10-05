@@ -25,7 +25,6 @@ const FUNCTIONS = [
   { key: 'pack', labelKey: 'home.fn.pack.label', subKey: 'home.fn.pack.sub', screen: 'Pack', accent: 'red' }, // i18n-ignore: screen names / accent codes
   { key: 'receive', labelKey: 'home.fn.receive.label', subKey: 'home.fn.receive.sub', screen: 'Receive', accent: 'copper' }, // i18n-ignore: screen names / accent codes
   { key: 'putaway', labelKey: 'home.fn.putaway.label', subKey: 'home.fn.putaway.sub', screen: 'PutAway', accent: 'copper' }, // i18n-ignore: screen names / accent codes
-  { key: 'gate', labelKey: 'home.fn.gate.label', subKey: 'home.fn.gate.sub', screen: 'Gate', accent: 'copper' }, // i18n-ignore: screen names / accent codes
   { key: 'transfer', labelKey: 'home.fn.transfer.label', subKey: 'home.fn.transfer.sub', screen: 'Transfer', accent: 'gray' }, // i18n-ignore: screen names / accent codes
   { key: 'count', labelKey: 'home.fn.count.label', subKey: 'home.fn.count.sub', screen: 'Count', accent: 'gray' }, // i18n-ignore: screen names / accent codes
   { key: 'map', labelKey: 'home.fn.map.label', subKey: 'home.fn.map.sub', screen: 'Map', accent: 'gray' }, // i18n-ignore: screen names / accent codes
@@ -196,9 +195,8 @@ export default function HomeScreen({ navigation }) {
 
   // MAP is always visible for any signed-in worker — it is a read-only
   // warehouse locator, not an operational privilege like pick/receive.
-  // Gate is available to any authenticated floor user (check-in is low-privilege).
   const visibleFunctions = FUNCTIONS.filter(
-    (fn) => fn.key === 'map' || fn.key === 'gate' || allowedFunctions.includes(fn.key)
+    (fn) => fn.key === 'map' || allowedFunctions.includes(fn.key)
   );
 
   const getBadgeCount = (key) => badges[key] || 0;
