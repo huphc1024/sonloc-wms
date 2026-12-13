@@ -27,7 +27,7 @@
 <body>
   <table class="layout header">
     <tr>
-      <td width="60%"><h1>SƠN LỘC WMS</h1><div>Dịch vụ kho vận & hoàn tất đơn hàng</div></td>
+      <td width="60%"><h1>TP Flow</h1><div>Dịch vụ kho vận & hoàn tất đơn hàng</div></td>
       <td width="40%" class="right"><strong>{{ invoice.invoice_number or invoice.invoice_id }}</strong><div>Trạng thái: {{ invoice.status }}</div></td>
     </tr>
   </table>
@@ -58,6 +58,6 @@
   </table>
   <div class="total">TỔNG CỘNG: {{ '{:,.2f}'.format(invoice.total_amount) }} {{ invoice.currency }}</div>
   {% if invoice.notes %}<p>Ghi chú: {{ invoice.notes }}</p>{% endif %}
-  <footer>Hóa đơn được tạo từ các nghiệp vụ kho đã ghi nhận trong hệ thống Sơn Lộc WMS.</footer>
+  <footer>Hóa đơn được tạo từ các nghiệp vụ kho đã ghi nhận trong hệ thống TP Flow.</footer>
 </body>
 </html>

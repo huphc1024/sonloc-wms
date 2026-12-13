@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản trị thuê bao · TP Flow</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#eff5f3;color:#172e2a;font:16px/1.5 system-ui,sans-serif}
+header{background:#153f37;color:#fff;padding:1.5rem max(5vw,1rem)}
+header p,h1{margin:0} h1{font-size:clamp(1.7rem,5vw,2.6rem)}
+main{width:min(1180px,92%);margin:1.5rem auto}
+section{background:#fff;border:1px solid #c6dbd4;border-radius:12px;padding:1rem 1.25rem;margin-bottom:1rem}
+h2{margin:0 0 .75rem;font-size:1.3rem}
+.scroll{overflow-x:auto} table{width:100%;border-collapse:collapse;text-align:left}
+th,td{padding:.65rem;border-bottom:1px solid #dce8e3;vertical-align:top}
+th{background:#edf6f2} a{color:#195f50;font-weight:650}
+form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+label{font-weight:600} input,select,textarea,button{display:block;width:100%;font:inherit;border-radius:6px;padding:.5rem}
+input,select,textarea{border:1px solid #819e93;background:#fff} textarea{resize:vertical}
+button{background:#195f50;border:0;color:#fff;width:max-content;cursor:pointer;padding:.5rem 1rem}
+.full{grid-column:1/-1}.warning{color:#873320;font-weight:650}
+[aria-current=true]{background:#e1f0e9} .note{overflow-wrap:anywhere}
+@media(max-width:700px){form{grid-template-columns:1fr}main{width:95%}}
+</style>
+</head>
+<body>
+<header><p>TP Flow</p><h1>Quản trị thuê bao</h1><p>Khớp từng chuyến, chốt cước nhanh.</p></header>
+<main>
+{% if error %}<p role="alert" class="warning">{{ error }}</p>{% endif %}
+<section>
+<h2>Doanh nghiệp</h2>
+{% if subscriptions %}
+<div class="scroll"><table>
+<thead><tr><th scope="col">Mã doanh nghiệp</th><th scope="col">Ngày gia hạn</th><th scope="col">Thanh toán</th><th scope="col">Kỳ thuê bao</th></tr></thead>
+<tbody>
+{% for subscription in subscriptions %}
+<tr{% if selected and selected.tenant == subscription.tenant %} aria-current="true"{% endif %}>
+<td><a href="{{ url_for('index', tenant=subscription.tenant) }}">{{ subscription.tenant }}</a></td>
+<td>{{ subscription.renewal_date }}</td><td>{{ statuses[subscription.payment_status] }}</td>
+<td>{% if subscription.renewal_date < today %}<span class="warning">Quá hạn</span>{% elif subscription.renewal_date == today %}Đến hạn hôm nay{% else %}Còn hạn{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% else %}<p>Chưa có hồ sơ thuê bao.</p>{% endif %}
+</section>
+<section>
+<h2>{{ "Cập nhật thuê bao" if selected else "Thêm hồ sơ thuê bao" }}</h2>
+{% if selected %}<p><a href="{{ url_for('index') }}">Thêm doanh nghiệp</a></p>{% endif %}
+<form method="post" action="{{ url_for('save') }}">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="revision" value="{{ selected.revision if selected else 0 }}">
+<label>Mã doanh nghiệp<input name="tenant" required pattern="[a-z][a-z0-9_]{1,30}" maxlength="31" value="{{ selected.tenant if selected else '' }}"{% if selected %} readonly{% endif %}></label>
+<label>Ngày gia hạn<input type="date" name="renewal_date" required value="{{ selected.renewal_date if selected else '' }}"></label>
+<label>Thanh toán<select name="payment_status">{% for code, label in statuses.items() %}<option value="{{ code }}"{% if selected and selected.payment_status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="full">Ghi chú thay đổi<textarea name="note" maxlength="500" rows="2"></textarea></label>
+<button type="submit">Lưu thuê bao</button>
+</form>
+</section>
+{% if selected %}
+<section>
+<h2>Lịch sử thay đổi · {{ selected.tenant }}</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Thời điểm (UTC)</th><th scope="col">Người sửa</th><th scope="col">Trước</th><th scope="col">Sau</th><th scope="col">Ghi chú</th></tr></thead>
+<tbody>{% for entry in history %}
+<tr><td><time datetime="{{ entry.changed_at }}">{{ entry.changed_at }}</time></td><td>{{ entry.operator }}</td>
+<td>{% if entry.previous %}{{ entry.previous.renewal_date }} · {{ statuses[entry.previous.payment_status] }}{% else %}Tạo mới{% endif %}</td>
+<td>{{ entry.current.renewal_date }} · {{ statuses[entry.current.payment_status] }}</td><td class="note">{{ entry.note }}</td></tr>
+{% endfor %}</tbody></table></div>
+</section>
+{% endif %}
+</main>
+</body>
+</html>

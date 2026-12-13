@@ -150,6 +150,38 @@ def create_app():
         raise RuntimeError("DATABASE_URL environment variable is required")
     app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 
+    subscriptions_path = os.getenv("WMS_SAAS_DATABASE", "").strip()
+    subscription_operators = os.getenv("WMS_SAAS_OPERATOR_IDS", "").split(",")
+    app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()
+    if subscriptions_path:
+        path = Path(subscriptions_path)
+        if not path.is_absolute() or not path.parent.is_dir():
+            raise RuntimeError("WMS_SAAS_DATABASE requires an absolute SQLite path in an existing directory")
+        app.config["WMS_SAAS_DATABASE"] = str(path)
+        app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset(
+            str(uuid.UUID(value.strip())) for value in subscription_operators if value.strip()
+        )
+        from services.saas_subscriptions import initialize_subscription_database
+        initialize_subscription_database(path)
+
+    plan = os.getenv("WMS_SERVICE_PLAN", "").strip()
+    if plan not in ("", "warehouse"):
+        raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
+    if plan == "warehouse":
+        try:
+            warehouse_limit = int(os.getenv("WMS_ACTIVE_WAREHOUSE_LIMIT", "1"))
+        except ValueError as exc:
+            raise RuntimeError("WMS_ACTIVE_WAREHOUSE_LIMIT must be a positive integer") from exc
+        if warehouse_limit < 1:
+            raise RuntimeError("WMS_ACTIVE_WAREHOUSE_LIMIT must be a positive integer")
+        app.config["WMS_ACTIVE_WAREHOUSE_LIMIT"] = warehouse_limit
+
+        @app.before_request
+        def enforce_warehouse_plan():
+            if request.blueprint in {"dockd", "inbound", "polling", "pos", "snapshot"}:
+                return {"error": "Integration API is not included in the warehouse plan",
+                        "code": "feature_not_in_plan"}, 403
+
     jwt_secret = os.getenv("JWT_SECRET")
     if not jwt_secret:
         raise RuntimeError("JWT_SECRET environment variable is required")

@@ -3,7 +3,7 @@
 import math
 import uuid
 
-from flask import g, jsonify, request
+from flask import current_app, g, jsonify, request
 from sqlalchemy import text
 
 from constants import ACTION_TRANSFER
@@ -27,6 +27,25 @@ from utils.validation import validate_body
 
 
 # ── Warehouses ────────────────────────────────────────────────────────────────
+def _lock_warehouse_quota():
+    limit = current_app.config.get("WMS_ACTIVE_WAREHOUSE_LIMIT")
+    if limit is not None:
+        # Keep the count and the write in one transaction across API processes.
+        g.db.execute(text("LOCK TABLE warehouses IN SHARE ROW EXCLUSIVE MODE"))
+    return limit
+
+
+def _warehouse_quota_reached(limit):
+    return limit is not None and g.db.execute(
+        text("SELECT COUNT(*) FROM warehouses WHERE is_active IS TRUE")
+    ).scalar() >= limit
+
+
+def _warehouse_quota_error():
+    return jsonify({"error": "Active warehouse limit reached",
+                    "code": "warehouse_limit_reached"}), 409
+
+
 
 @admin_bp.route("/warehouses", methods=["GET"])
 @require_auth
@@ -85,10 +104,13 @@ def get_warehouse(warehouse_id):
 @with_db
 def create_warehouse(validated):
     data = validated.model_dump()
+    limit = _lock_warehouse_quota()
 
     dup = g.db.execute(text("SELECT 1 FROM warehouses WHERE warehouse_code = :c"), {"c": data["warehouse_code"]}).fetchone()
     if dup:
         return jsonify({"error": f"Duplicate warehouse_code: {data['warehouse_code']}"}), 400
+    if _warehouse_quota_reached(limit):
+        return _warehouse_quota_error()
 
     result = g.db.execute(
         text("INSERT INTO warehouses (warehouse_code, warehouse_name, address) VALUES (:code, :name, :addr) RETURNING warehouse_id, warehouse_code, warehouse_name, address, is_active, created_at"),
@@ -109,10 +131,13 @@ def create_warehouse(validated):
 @with_db
 def update_warehouse(warehouse_id, validated):
     data = validated.model_dump(exclude_unset=True)
+    limit = _lock_warehouse_quota() if data.get("is_active") is True else None
 
-    wh = g.db.execute(text("SELECT warehouse_id FROM warehouses WHERE warehouse_id = :wid"), {"wid": warehouse_id}).fetchone()
+    wh = g.db.execute(text("SELECT is_active FROM warehouses WHERE warehouse_id = :wid"), {"wid": warehouse_id}).fetchone()
     if not wh:
         return jsonify({"error": "Warehouse not found"}), 404
+    if not wh.is_active and _warehouse_quota_reached(limit):
+        return _warehouse_quota_error()
 
     ALLOWED_FIELDS = {"warehouse_code", "warehouse_name", "address", "is_active"}
     fields, params = [], {"wid": warehouse_id}

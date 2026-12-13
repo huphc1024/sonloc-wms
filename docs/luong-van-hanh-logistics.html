@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luồng vận hành logistics · TP Flow</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#152e2c;background:#eff5f3;line-height:1.55}
+*{box-sizing:border-box} body{margin:0} header{background:#123b37;color:white;padding:3rem max(5vw,1rem)}
+header p{color:#c9e5df;margin:0} h1{font-size:clamp(2rem,5vw,4rem);line-height:1.08;margin:.5rem 0 1rem;letter-spacing:-.045em}
+main{width:min(1120px,92%);margin:1.5rem auto 3rem} nav{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1.5rem}
+nav a{background:white;border:1px solid #b9d3cb;border-radius:30px;padding:.45rem .9rem;color:#174c44;text-decoration:none;font-weight:650}
+nav a:hover,nav a:focus-visible{background:#d6ece5;text-decoration:underline}
+section{background:white;border:1px solid #cbded8;border-radius:16px;padding:clamp(1rem,3vw,2rem);margin:0 0 1rem;scroll-margin-top:1rem}
+h2{margin:0 0 1rem;font-size:clamp(1.25rem,3vw,1.9rem);line-height:1.25}
+.flow{list-style:none;display:flex;align-items:stretch;padding:0;margin:0;gap:1.65rem}
+.flow li{position:relative;flex:1;min-width:0;border-radius:10px;padding:.8rem;background:#eaf5f1;border:1px solid #c3dfd5}
+.flow li:not(:last-child)::after{content:"→";position:absolute;left:calc(100% + .3rem);top:50%;transform:translateY(-50%);color:#34786a;font-size:1.2rem}
+.flow small{display:block;font-weight:700;color:#27675c;margin-bottom:.25rem}
+.overview .flow li{background:#205b51;color:white;border-color:#205b51}
+.branches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem;margin-top:1rem}
+.note{margin:1rem 0 0;padding:.75rem 1rem;border-left:4px solid #418578;background:#f1f7f4}
+.branches .note{margin:0}.exception{background:#fff4e4;border-color:#a65a17}
+section:target{border-color:#36806f;box-shadow:0 0 0 2px #a9d8ca}
+@media(max-width:760px){.flow{flex-direction:column}.flow li:not(:last-child)::after{content:"↓";top:100%;left:50%;transform:translateX(-50%)}.branches{grid-template-columns:1fr}}
+@media print{header{padding:1rem;background:white;color:#152e2c}header p{color:inherit}nav{display:none}main{width:100%}section{break-inside:avoid}.overview .flow li{background:white;color:#152e2c}}
+.diagram{max-width:760px;margin:auto;text-align:center}
+.node{display:block;width:fit-content;max-width:100%;margin:auto;padding:.65rem 1rem;border:1px solid #91bcaf;border-radius:10px;background:#eaf5f1;color:#17483f;font-weight:650;text-decoration:none}
+a.node:hover,a.node:focus-visible{background:#d2ebe2;text-decoration:underline}
+.node.primary{background:#205b51;color:white;border-color:#205b51}
+.node.warn{background:#fff4e4;border-color:#d8a465;color:#6a3913}
+.arrow{display:block;color:#34786a;font-size:1.4rem;line-height:1.4}
+.fork{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(.5rem,4vw,2rem);position:relative;padding-top:1rem}
+.fork::before{content:"";position:absolute;top:0;left:25%;right:25%;border-top:2px solid #79a99d}
+.lane{position:relative;min-width:0}
+.lane::before{content:"";position:absolute;left:50%;top:-1rem;height:1rem;border-left:2px solid #79a99d}
+.lane .node{height:auto;width:100%}
+.decision{border-radius:2rem;background:#f5f8f6;border:2px solid #4f897b}
+.support{margin:1.2rem 0 0;text-align:center;color:#395953}
+</style>
+</head>
+<body>
+<header><p>TP Flow</p><h1>Luồng vận hành logistics</h1><p>Khớp từng chuyến, chốt cước nhanh.</p><p>Từ kế hoạch nhập kho đến giao hàng, hoàn hàng và đối soát.</p></header>
+<main>
+<nav aria-label="Chọn luồng">
+<a href="#nhap">Nhập kho</a><a href="#xuat">Xuất kho và giao</a><a href="#hoan">Giao lại và hoàn</a><a href="#phi">Tính phí và đối soát</a><a href="#tuyen">Ghép đơn và tuyến</a>
+</nav>
+<section class="overview" aria-labelledby="diagram-title">
+<h2 id="diagram-title">Sơ đồ tổng thể</h2>
+<div class="diagram">
+  <a class="node" href="#nhap">Nhập kho → cập nhật tồn khả dụng</a>
+  <span class="arrow" aria-hidden="true">↓</span>
+  <a class="node primary" href="#xuat">Đơn xuất → giữ tồn, lấy và đóng gói</a>
+  <span class="arrow" aria-hidden="true">↓</span>
+  <a class="node" href="#tuyen">Ghép đơn, chọn xe và duyệt tuyến</a>
+  <span class="arrow" aria-hidden="true">↓</span>
+  <a class="node primary" href="#xuat">Kho và tài xế xác nhận bàn giao</a>
+  <span class="arrow" aria-hidden="true">↓</span>
+  <p class="node decision">Giao đủ tại điểm nhận?</p>
+  <span class="arrow" aria-hidden="true">↓</span>
+  <div class="fork">
+    <div class="lane">
+      <a class="node" href="#xuat">Có · Lưu xác nhận giao</a>
+      <span class="arrow" aria-hidden="true">↓</span>
+      <a class="node primary" href="#phi">Ghi cước và đối soát</a>
+    </div>
+    <div class="lane">
+      <a class="node warn" href="#hoan">Không · Ghi phần chưa giao và lý do</a>
+      <span class="arrow" aria-hidden="true">↓</span>
+      <p class="node decision">Điều phối xử lý phần còn lại</p>
+      <span class="arrow" aria-hidden="true">↓</span>
+      <div class="fork">
+        <div class="lane"><a class="node" href="#tuyen">Giao lại ↗<br>Quay về bước ghép chuyến</a></div>
+        <div class="lane"><a class="node" href="#hoan">Hoàn kho<br>Kiểm tra hàng trả</a><span class="arrow" aria-hidden="true">↓</span><a class="node primary" href="#phi">Đối soát phí hoàn</a></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="support">Bấm vào từng khối để xem luồng chi tiết.</p>
+<p class="note"><strong>Phạm vi thử nghiệm</strong> · Một kho, một chủ hàng và một nhà vận tải. Từ mỗi dòng cước có thể truy về chuyến xe, đơn xuất và chứng từ giao hoặc hoàn.</p>
+</section>
+<section id="nhap">
+<h2>Nhập hàng vào kho</h2>
+<ol class="flow"><li><small>Chủ hàng</small>Gửi kế hoạch nhập</li><li><small>Kho và bảo vệ</small>Xác nhận lịch, ghi nhận xe vào</li><li><small>Kho</small>Kiểm đếm và kiểm tra hàng</li><li><small>Kho</small>Cất hàng đạt, cập nhật tồn</li><li><small>Chủ hàng</small>Xem kết quả thực nhận</li></ol>
+<p class="note exception"><strong>Nếu thiếu, thừa hoặc hư hỏng</strong> · Ghi chênh lệch và cách ly hàng lỗi. Ghi phí nhập theo sản lượng xác nhận nếu hợp đồng có quy định.</p>
+</section>
+<section id="xuat">
+<h2>Xuất kho và giao hàng</h2>
+<ol class="flow"><li><small>Chủ hàng</small>Gửi đơn xuất</li><li><small>Kho</small>Giữ tồn, lấy và đóng gói</li><li><small>Điều phối</small>Gán đơn vào <a href="#tuyen">chuyến xe</a></li><li><small>Kho và tài xế</small>Xác nhận bàn giao</li><li><small>Tài xế</small>Ghi kết quả tại từng điểm giao</li></ol>
+<div class="branches"><p class="note"><strong>Giao đủ</strong> · Lưu số lượng đã giao cùng ảnh hoặc chữ ký theo yêu cầu và cập nhật cho chủ hàng.</p><p class="note exception"><strong>Giao thiếu hoặc bị từ chối</strong> · Ghi số lượng đã giao và lý do, chuyển phần còn lại sang <a href="#hoan">luồng giao lại hoặc hoàn</a>.</p></div>
+</section>
+<section id="hoan">
+<h2>Giao lại hoặc hoàn hàng</h2>
+<ol class="flow"><li><small>Tài xế</small>Báo sự cố và số kiện chưa giao</li><li><small>Điều phối</small>Chọn giao lại hoặc hoàn kho</li></ol>
+<div class="branches"><p class="note"><strong>Giao lại</strong> · <a href="#tuyen">Xếp chuyến mới</a> cho phần chưa giao. Nếu đã giao 8/10 kiện, chỉ xếp lại 2 kiện.</p><p class="note exception"><strong>Hoàn kho</strong> · Đối chiếu với chuyến, kiểm tra hàng và nhập lại tồn khả dụng cho kiện đạt. Cách ly kiện lỗi.</p></div>
+<p class="note">Thông báo kết quả cho chủ hàng và chuyển phí giao lại hoặc hoàn sang <a href="#phi">đối soát</a> theo hợp đồng.</p>
+</section>
+<section id="phi">
+<h2>Tính phí và đối soát</h2>
+<ol class="flow"><li><small>Kho và vận tải</small>Xác nhận sản lượng, kết quả chuyến và chứng từ</li><li><small>Hệ thống</small>Áp bảng giá hợp đồng</li><li><small>Kế toán và đối tác</small>Đối chiếu cước, phụ phí và duyệt</li><li><small>Kế toán</small>Chốt hóa đơn, theo dõi công nợ</li></ol>
+<div class="branches"><p class="note"><strong>Hai khoản riêng</strong> · Thu chủ hàng và trả nhà vận tải theo bảng giá tương ứng.</p><p class="note exception"><strong>Còn chênh lệch</strong> · Giữ khoản đang tranh chấp chờ xử lý và chốt phần đã thống nhất.</p></div>
+</section>
+<section id="tuyen">
+<h2>Ghép đơn và đề xuất tuyến</h2>
+<ol class="flow"><li><small>WMS</small>Lấy đơn đủ điều kiện xuất</li><li><small>Hệ thống</small>Đề xuất ghép đơn, xe và thứ tự điểm giao</li><li><small>Điều phối</small>Chỉnh hoặc duyệt kế hoạch</li><li><small>Tài xế</small>Thực hiện chuyến và ghi kết quả</li></ol>
+<p class="note"><strong>Dữ liệu sử dụng</strong> · Địa chỉ, tải trọng, khung giờ giao. Đo số km, thời gian, tỷ lệ đúng hẹn và chi phí thực tế để cải thiện đề xuất.</p>
+</section>
+</main>
+</body>
+</html>

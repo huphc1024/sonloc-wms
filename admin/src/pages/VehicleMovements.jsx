@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
 import DataTable from '../components/DataTable.jsx';
 import Modal from '../components/Modal.jsx';
 import { useWarehouse } from '../warehouse.jsx';
 import { useLocale } from '../i18n/locale.jsx';
+import './vehicle-movements.css';
 
 const EMPTY = {
   movement_type: 'INBOUND',
@@ -16,28 +17,55 @@ const EMPTY = {
   notes: '',
 };
 
+function formatTimestamp(value) {
+  return value ? value.replace('T', ' ').slice(0, 19) : '—';
+}
+
+function formatReference(row) {
+  return row.reference_type ? `${row.reference_type} ${row.reference_number || `#${row.reference_id}`}` : '—';
+}
+
 export default function VehicleMovements() {
   const { t } = useLocale();
   const { warehouseId } = useWarehouse();
-  const [movements, setMovements] = useState([]);
+  const [list, setList] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [revision, setRevision] = useState(0);
   const [form, setForm] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
 
-  const load = useCallback(async () => {
-    if (!warehouseId) return;
+  const queryKey = warehouseId ? `${warehouseId}:${statusFilter}` : '';
+  const currentList = list?.key === queryKey ? list : null;
+  const movements = currentList?.rows ?? [];
+  const selected = movements.find((row) => row.movement_id === selectedId) ?? movements[0];
+
+  useEffect(() => {
+    if (!queryKey) return undefined;
+    const controller = new AbortController();
     const qs = new URLSearchParams({
       warehouse_id: String(warehouseId),
       per_page: '200',
     });
     if (statusFilter) qs.set('status', statusFilter);
-    const res = await api.get(`/admin/vehicle-movements?${qs}`);
-    if (res?.ok) setMovements((await res.json()).movements || []);
-  }, [warehouseId, statusFilter]);
+    async function load() {
+      try {
+        const res = await api.get(`/admin/vehicle-movements?${qs}`, { signal: controller.signal });
+        if (!res?.ok) throw new Error('Could not load gate sessions');
+        const { movements: rows } = await res.json();
+        if (!controller.signal.aborted) setList({ key: queryKey, rows: rows || [] });
+      } catch {
+        if (!controller.signal.aborted) setList({ key: queryKey, failed: true });
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [queryKey, revision, warehouseId, statusFilter]);
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { load(); }, [load]);
+  function refresh() {
+    setRevision((value) => value + 1);
+  }
 
   async function createMovement() {
     if (!warehouseId) {
@@ -67,7 +95,7 @@ export default function VehicleMovements() {
       return;
     }
     setForm(null);
-    await load();
+    refresh();
   }
 
   async function completeMovement(row) {
@@ -80,22 +108,32 @@ export default function VehicleMovements() {
       setError(data?.error || 'Không hoàn tất được phiên cổng');
       return;
     }
-    await load();
+    refresh();
   }
 
   const columns = [
-    { key: 'recorded_at', labelKey: 'vehicleMovements.time', render: (row) => (row.recorded_at || '').replace('T', ' ').slice(0, 19) },
+    { key: 'recorded_at', labelKey: 'vehicleMovements.time', render: (row) => formatTimestamp(row.recorded_at) },
     { key: 'movement_type', labelKey: 'common.type' },
-    { key: 'vehicle_plate', labelKey: 'vehicleMovements.plate', render: (row) => <span className="mono">{row.vehicle_plate}</span> },
+    {
+      key: 'vehicle_plate',
+      labelKey: 'vehicleMovements.plate',
+      render: (row) => (
+        <button
+          type="button"
+          className="vehicle-session-link mono"
+          aria-label={t('vehicleMovements.viewSession', { plate: row.vehicle_plate })}
+          aria-current={selected?.movement_id === row.movement_id ? 'true' : undefined}
+          onClick={() => setSelectedId(row.movement_id)}
+        >
+          {row.vehicle_plate}
+        </button>
+      ),
+    },
     { key: 'driver_name', labelKey: 'vehicleMovements.driver', render: (row) => row.driver_name || '—' },
     {
       key: 'reference_number',
       label: 'PO / SO',
-      render: (row) => (
-        row.reference_type
-          ? `${row.reference_type} ${row.reference_number || `#${row.reference_id}`}`
-          : '—'
-      ),
+      render: formatReference,
     },
     { key: 'pallet_code', labelKey: 'warehouseSimulation.pallet', render: (row) => row.pallet_code || '—' },
     {
@@ -131,6 +169,7 @@ export default function VehicleMovements() {
         <select
           className="form-input"
           style={{ width: 'auto' }}
+          aria-label={t('common.status')}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
@@ -159,7 +198,37 @@ export default function VehicleMovements() {
       )}
       {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
 
-      <DataTable columns={columns} data={movements} rowKey="movement_id" />
+      {warehouseId && (
+        <div className="vehicle-workspace">
+          <div className="vehicle-session-list" aria-busy={!currentList}>
+            {!currentList && <p role="status">{t('common.loading')}</p>}
+            {currentList?.failed && (
+              <div className="alert alert-error" role="alert">
+                {t('vehicleMovements.loadFailed')}{' '}
+                <button type="button" className="btn btn-sm" onClick={refresh}>{t('common.retry')}</button>
+              </div>
+            )}
+            {currentList && !currentList.failed && <DataTable columns={columns} data={movements} rowKey="movement_id" />}
+          </div>
+          {selected && (
+            <aside className="vehicle-session card" aria-labelledby="vehicle-session-title">
+              <header>
+                <h2 id="vehicle-session-title">{t('vehicleMovements.sessionDetails')}</h2>
+                <strong className="mono">{selected.vehicle_plate}</strong>
+              </header>
+              <dl>
+                <dt>{t('common.status')}</dt><dd>{t(`status.${selected.status}`)}</dd>
+                <dt>{t('vehicleMovements.driver')}</dt><dd>{selected.driver_name || '—'}</dd>
+                <dt>PO / SO</dt><dd>{formatReference(selected)}</dd>
+                <dt>{t('vehicleMovements.time')}</dt><dd>{formatTimestamp(selected.recorded_at)}</dd>
+                <dt>{t('vehicleMovements.completedAt')}</dt><dd>{formatTimestamp(selected.completed_at)}</dd>
+                <dt>{t('warehouseSimulation.pallet')}</dt><dd>{selected.pallet_code || '—'}</dd>
+                <dt>{t('common.notes')}</dt><dd>{selected.notes || '—'}</dd>
+              </dl>
+            </aside>
+          )}
+        </div>
+      )}
 
       {form && (
         <Modal

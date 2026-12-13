@@ -54,6 +54,8 @@ import VehicleMovements from './pages/VehicleMovements.jsx';
 import RateCards from './pages/RateCards.jsx';
 import Invoices from './pages/Invoices.jsx';
 import Customers from './pages/Customers.jsx';
+import Subscriptions from './pages/Subscriptions.jsx';
+import TenantEnvironments from './pages/TenantEnvironments.jsx';
 
 // three.js and react-three-fiber are large and only this page uses them:
 // loading it lazily keeps them out of the entry bundle (see the 'three'
@@ -151,6 +153,8 @@ export default function App() {
         <Route path="/zones" element={<Navigate to="/data/zones" replace />} />
         <Route path="/preferred-bins" element={<Navigate to="/data/preferred-bins" replace />} />
         <Route path="/users" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.users') })}><Users /></ErrorBoundary>} />
+        <Route path="/service/subscriptions" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.subscriptions') })}><Subscriptions /></ErrorBoundary>} />
+        <Route path="/service/environments" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.tenantEnvironments') })}><TenantEnvironments /></ErrorBoundary>} />
         <Route path="/customer-users" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.customerUsers') })}><CustomerUsers /></ErrorBoundary>} />
         <Route path="/api-tokens" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.apiTokens') })}><Tokens /></ErrorBoundary>} />
         <Route path="/inbound" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.inboundActivity') })}><InboundActivity /></ErrorBoundary>} />

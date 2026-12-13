@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Sơn Lộc WMS",
+    "name": "TP Flow",
     "slug": "sonloc-wms",
     "version": "1.36.0",
     "orientation": "portrait",
@@ -37,7 +37,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Cho phép Sơn Lộc WMS quét mã vạch và mã QR."
+          "cameraPermission": "Cho phép TP Flow quét mã vạch và mã QR."
         }
       ],
       "./plugins/chainway-scanner",

@@ -1,0 +1,189 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
+import DataTable from '../components/DataTable.jsx';
+import PageHeader from '../components/PageHeader.jsx';
+import { useLocale } from '../i18n/locale.jsx';
+
+const ENVIRONMENTS = ['pilot', 'staging', 'production'];
+const STATUSES = ['planned', 'ready', 'suspended', 'retired'];
+const URL_FIELDS = ['admin_url', 'portal_url'];
+const VERSION_FIELDS = ['app_version', 'schema_version'];
+const AUDIT_FIELDS = ['company_name', 'environment', 'status', ...URL_FIELDS, ...VERSION_FIELDS];
+const EMPTY = {
+  tenant: '', company_name: '', environment: 'pilot', status: 'planned',
+  admin_url: '', portal_url: '', app_version: '', schema_version: '', revision: 0, note: '',
+};
+const LABELS = {
+  vi: {
+    tenant: 'Mã doanh nghiệp', company_name: 'Tên doanh nghiệp', environment: 'Môi trường',
+    status: 'Trạng thái ghi nhận', admin_url: 'Địa chỉ Admin', portal_url: 'Địa chỉ Portal',
+    app_version: 'Phiên bản ứng dụng', schema_version: 'Phiên bản schema',
+    renewal_date: 'Gia hạn', payment_status: 'Thanh toán', pending: 'Chờ thanh toán', paid: 'Đã thanh toán', failed: 'Thất bại',
+    pilot: 'Pilot', staging: 'Staging', production: 'Production', planned: 'Dự kiến', ready: 'Sẵn sàng',
+    suspended: 'Tạm ngưng', retired: 'Đã ngừng', add: 'Thêm doanh nghiệp', edit: 'Cập nhật môi trường',
+    note: 'Ghi chú thay đổi', history: 'Lịch sử môi trường', time: 'Thời điểm (UTC)', operator: 'Người sửa',
+    changes: 'Thay đổi', saved: 'Đã lưu hồ sơ môi trường.', denied: 'Bạn chưa có quyền quản trị môi trường.',
+    loadError: 'Không tải được danh mục môi trường.', saveError: 'Không lưu được hồ sơ. Kiểm tra địa chỉ và phiên bản.',
+    conflict: 'Hồ sơ đã thay đổi. Đóng biểu mẫu và mở lại từ danh sách đã làm mới.',
+    tracking: 'Cập nhật hồ sơ chỉ ghi nhận thông tin vận hành.',
+  },
+  en: {
+    tenant: 'Company code', company_name: 'Company name', environment: 'Environment',
+    status: 'Recorded status', admin_url: 'Admin URL', portal_url: 'Portal URL',
+    app_version: 'App version', schema_version: 'Schema version',
+    renewal_date: 'Renewal', payment_status: 'Payment', pending: 'Pending', paid: 'Paid', failed: 'Failed',
+    pilot: 'Pilot', staging: 'Staging', production: 'Production', planned: 'Planned', ready: 'Ready',
+    suspended: 'Suspended', retired: 'Retired', add: 'Add company', edit: 'Update environment',
+    note: 'Change note', history: 'Environment history', time: 'Time (UTC)', operator: 'Changed by',
+    changes: 'Changes', saved: 'Environment saved.', denied: 'You do not have environment management access.',
+    loadError: 'Could not load environments.', saveError: 'Could not save the record. Check the URLs and versions.',
+    conflict: 'The record has changed. Close the form and reopen it from the refreshed list.',
+    tracking: 'Saving a record updates the operating inventory.',
+  },
+};
+
+export default function TenantEnvironments() {
+  const { locale, t } = useLocale();
+  const labels = LABELS[locale];
+  const [data, setData] = useState(null);
+  const [selected, setSelected] = useState('');
+  const [reload, setReload] = useState(0);
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = selected ? `?tenant=${encodeURIComponent(selected)}` : '';
+    async function load() {
+      try {
+        const response = await api.get(`/admin/tenant-environments${query}`, { signal: controller.signal });
+        if (!response?.ok) {
+          if (!controller.signal.aborted) {
+            setData(null);
+            setLoadError(response?.status === 403 ? 'denied' : 'loadError');
+          }
+          return;
+        }
+        const result = await response.json();
+        if (!controller.signal.aborted) {
+          setData({ ...result, selected });
+          setLoadError('');
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setData(null);
+          setLoadError('loadError');
+        }
+      }
+    }
+    load();
+    return () => controller.abort();
+  }, [selected, reload]);
+
+  function edit(row) {
+    const fields = Object.fromEntries(AUDIT_FIELDS.map((field) => [field, row[field] ?? '']));
+    setSelected(row.tenant);
+    setForm({ ...fields, tenant: row.tenant, revision: row.revision, note: '' });
+    setMessage('');
+  }
+
+  function update(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    const payload = { ...form };
+    for (const field of [...URL_FIELDS, ...VERSION_FIELDS]) payload[field] = payload[field].trim() || null;
+    setSaving(true);
+    setMessage('');
+    try {
+      const response = await api.post('/admin/tenant-environments', payload);
+      if (response?.ok) {
+        setSelected(payload.tenant);
+        setForm(null);
+        setMessage('saved');
+        setReload((value) => value + 1);
+      } else {
+        setMessage(response?.status === 409 ? 'conflict' : response?.status === 403 ? 'denied' : 'saveError');
+        if (response?.status === 409) setReload((value) => value + 1);
+      }
+    } catch {
+      setMessage('saveError');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function display(field, value) {
+    if (!value) return '—';
+    return ['status', 'environment', 'payment_status'].includes(field) ? labels[value] : value;
+  }
+
+  const columns = [
+    { key: 'tenant', label: labels.tenant, render: (row) => <button type="button" className="btn btn-sm" disabled={saving} onClick={() => edit(row)}>{row.tenant}</button> },
+    { key: 'company_name', label: labels.company_name },
+    { key: 'environment', label: labels.environment, render: (row) => display('environment', row.environment) },
+    { key: 'status', label: labels.status, render: (row) => display('status', row.status) },
+    ...VERSION_FIELDS.map((field) => ({ key: field, label: labels[field], render: (row) => display(field, row[field]) })),
+    { key: 'renewal_date', label: labels.renewal_date, render: (row) => display('renewal_date', row.renewal_date) },
+    { key: 'payment_status', label: labels.payment_status, render: (row) => display('payment_status', row.payment_status) },
+  ];
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16 }}>
+      <PageHeader title={t('nav.tenantEnvironments')}>
+        {data && <button type="button" className="btn btn-primary" disabled={saving} onClick={() => edit(EMPTY)}>{labels.add}</button>}
+      </PageHeader>
+      {loadError && <p role="alert">{labels[loadError]}</p>}
+      {message && <p role={message === 'saved' ? 'status' : 'alert'}>{labels[message]}</p>}
+      {!data && !loadError && <p role="status">{t('common.loading')}</p>}
+      {data && <DataTable columns={columns} data={data.environments} rowKey="tenant" />}
+      {form && (
+        <form onSubmit={save} className="card">
+          <h2>{form.revision ? labels.edit : labels.add}</h2>
+          <p>{labels.tracking}</p>
+          <fieldset disabled={saving} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+            <div className="form-row">
+              <label className="form-group">{labels.tenant}<input className="form-input" value={form.tenant} maxLength={31} required pattern="[a-z][a-z0-9_]{1,30}" readOnly={Boolean(form.revision)} onChange={(event) => update('tenant', event.target.value)} /></label>
+              <label className="form-group">{labels.company_name}<input className="form-input" value={form.company_name} required maxLength={120} onChange={(event) => update('company_name', event.target.value)} /></label>
+            </div>
+            <div className="form-row">
+              {[['environment', ENVIRONMENTS], ['status', STATUSES]].map(([field, options]) => (
+                <label className="form-group" key={field}>{labels[field]}<select className="form-input" aria-label={labels[field]} value={form[field]} onChange={(event) => update(field, event.target.value)}>
+                  {options.map((option) => <option key={option} value={option}>{labels[option]}</option>)}
+                </select></label>
+              ))}
+            </div>
+            <div className="form-row">
+              {URL_FIELDS.map((field) => <label className="form-group" key={field}>{labels[field]}<input className="form-input" type="url" value={form[field]} maxLength={300} onChange={(event) => update(field, event.target.value)} /></label>)}
+            </div>
+            <div className="form-row">
+              {VERSION_FIELDS.map((field) => <label className="form-group" key={field}>{labels[field]}<input className="form-input" value={form[field]} maxLength={80} onChange={(event) => update(field, event.target.value)} /></label>)}
+            </div>
+            <label className="form-group">{labels.note}<textarea className="form-input" value={form.note} maxLength={500} onChange={(event) => update('note', event.target.value)} /></label>
+            <button type="submit" className="btn btn-primary">{t('common.save')}</button>{' '}
+            <button type="button" className="btn" onClick={() => { setForm(null); setMessage(''); }}>{t('common.cancel')}</button>
+          </fieldset>
+        </form>
+      )}
+      {selected && data?.selected === selected && (
+        <section className="card">
+          <h2>{labels.history} · {selected}</h2>
+          <DataTable rowKey="id" data={data.history} columns={[
+            { key: 'changed_at', label: labels.time },
+            { key: 'operator', label: labels.operator },
+            { key: 'current', label: labels.changes, render: (row) => (
+              <ul>{AUDIT_FIELDS.filter((field) => (row.previous?.[field] ?? null) !== row.current[field]).map((field) => (
+                <li key={field}>{labels[field]}: {display(field, row.previous?.[field])} → {display(field, row.current[field])}</li>
+              ))}</ul>
+            ) },
+            { key: 'note', label: labels.note },
+          ]} />
+        </section>
+      )}
+    </div>
+  );
+}

@@ -268,7 +268,7 @@ def contract_pdf(contract_id):
     """)).fetchall()
     setting_values = {row.key: row.value for row in settings}
     provider = {
-        "name": setting_values.get("picking_ticket_company_name") or "SƠN LỘC WMS",
+        "name": setting_values.get("picking_ticket_company_name") or "TP Flow",
         "address": setting_values.get("picking_ticket_company_address") or "",
     }
 

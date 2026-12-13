@@ -2,7 +2,7 @@
   "name": "sonloc-wms-mobile",
   "version": "1.36.0",
   "license": "Apache-2.0",
-  "description": "Sơn Lộc WMS - Ứng dụng quét kho",
+  "description": "TP Flow - Ứng dụng quét kho",
   "main": "expo/AppEntry.js",
   "scripts": {
     "start": "expo start",

@@ -151,7 +151,15 @@ export default function AiSuggestions({ kind, request, warehouseId, className })
                     )}
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
                       {s.so_number && <span className="mono" style={chipStyle}>{t('ai.chipOrder', { value: s.so_number })}</span>}
-                      {s.sku && <span className="mono" style={chipStyle}>{t('ai.chipSku', { value: s.sku })}</span>}
+                      {s.sku && (
+                        <a
+                          className="mono"
+                          href={`/items?q=${encodeURIComponent(s.sku)}`}
+                          style={{ ...chipStyle, color: 'var(--accent)', textDecoration: 'underline' }}
+                        >
+                          {t('ai.chipSku', { value: s.sku })}
+                        </a>
+                      )}
                       {s.source_bin && <span className="mono" style={chipStyle}>{t('ai.chipFrom', { value: s.source_bin })}</span>}
                       {s.bin_code && <span className="mono" style={chipStyle}>{t('ai.chipBin', { value: s.bin_code })}</span>}
                       {s.source_warehouse && <span className="mono" style={chipStyle}>{t('ai.chipWarehouse', { value: s.source_warehouse })}</span>}

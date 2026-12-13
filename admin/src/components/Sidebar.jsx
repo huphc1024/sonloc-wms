@@ -68,6 +68,13 @@ const NAV = [
       ],
     },
   {
+    labelKey: 'nav.serviceManagement',
+    items: [
+      { to: '/service/environments', labelKey: 'nav.tenantEnvironments', operatorOnly: true },
+      { to: '/service/subscriptions', labelKey: 'nav.subscriptions', operatorOnly: true },
+    ],
+  },
+  {
     labelKey: 'nav.system',
     items: [
       { to: '/users', labelKey: 'nav.users', pageKey: 'users' },
@@ -106,6 +113,18 @@ export default function Sidebar() {
   const { warehouseId } = useWarehouse();
   const { t } = useLocale();
   const [counts, setCounts] = useState({});
+  const [subscriptionOperator, setSubscriptionOperator] = useState(null);
+
+  useEffect(() => {
+    if (user?.role !== 'ADMIN') return;
+    let cancelled = false;
+    api.get('/admin/subscriptions/access').then(async (response) => {
+      if (response?.ok && (await response.json()).allowed && !cancelled) {
+        setSubscriptionOperator(user);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [user]);
   // The POS Activity tab is opt-in via the pos_activity_enabled setting
   // so non-POS deployments never see it. Default false: the entry is
   // hidden until an operator turns it on in Settings > POS. Silent on
@@ -161,7 +180,9 @@ export default function Sidebar() {
       }))
   ).map((group) => ({
     ...group,
-    items: group.items.filter((item) => canSeeNavItem(user, item)),
+    items: group.items.filter((item) => item.operatorOnly
+      ? user && subscriptionOperator === user
+      : canSeeNavItem(user, item)),
   })).filter((group) => group.items.length > 0);
 
   // Per-section collapse, persisted so a hidden section stays hidden across

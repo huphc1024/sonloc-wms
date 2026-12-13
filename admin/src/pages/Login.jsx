@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { useLocale } from '../i18n/locale.jsx';
-import { BRAND_NAME } from '../brand.js';
+import { BRAND_NAME, BRAND_TAGLINE } from '../brand.js';
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -87,6 +87,7 @@ export default function Login() {
             </button>
           </div>
         </div>
+        <p>{BRAND_TAGLINE}</p>
         {flashDisplay && (
           <div
             role="status"

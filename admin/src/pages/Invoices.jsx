@@ -361,7 +361,7 @@ export default function Invoices() {
           <div id="invoice-preview" style={{ padding: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 24, marginBottom: 20 }}>
               <div>
-                <h2 style={{ margin: 0 }}>SƠN LỘC WMS</h2>
+                <h2 style={{ margin: 0 }}>TP Flow</h2>
                 <strong>{preview.invoice.invoice_number}</strong>
               </div>
               <div>

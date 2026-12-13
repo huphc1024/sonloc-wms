@@ -1,5 +1,5 @@
-site_name: Sơn Lộc WMS
-site_description: Sơn Lộc WMS — warehouse management system
+site_name: TP Flow
+site_description: TP Flow — Khớp từng chuyến, chốt cước nhanh.
 
 theme:
   name: material

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
-import { BRAND_NAME, PORTAL_NAME } from '../brand.js';
+import { BRAND_NAME, BRAND_TAGLINE, PORTAL_NAME } from '../brand.js';
 import { useLocale } from '../i18n/locale.jsx';
 import { PortalLogo, LanguageSwitch } from '../components/Layout.jsx';
 
@@ -43,6 +43,7 @@ export default function Login() {
           <div>
             <strong>{BRAND_NAME}</strong>
             <span>{PORTAL_NAME}</span>
+            <span>{BRAND_TAGLINE}</span>
           </div>
         </div>
         {error && <div className="alert alert-danger" role="alert">{error}</div>}

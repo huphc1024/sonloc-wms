@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Modal, Pressable, ActivityIndicator, StyleSheet, TextInput } from 'react-native';
 import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import { useAuth } from '../auth/AuthContext';
+import { BRAND_SHORT } from '../brand';
 import { useScanSettingsContext } from '../context/ScanSettingsContext';
 import ScanInput from '../components/ScanInput';
 import ErrorPopup from '../components/ErrorPopup';
@@ -209,7 +210,7 @@ export default function HomeScreen({ navigation }) {
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <Text style={styles.headerLogo}>SƠN LỘC</Text>
+        <Text style={styles.headerLogo}>{BRAND_SHORT}</Text>
         <View style={styles.headerRight}>
           <LanguageToggle />
           <TouchableOpacity style={styles.warehousePill} onPress={() => setShowWarehousePicker(true)}>

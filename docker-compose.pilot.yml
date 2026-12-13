@@ -1,0 +1,26 @@
+services:
+  api:
+    build: ./api
+    env_file:
+      - ${PILOT_ENV_FILE:?Set PILOT_ENV_FILE to the tenant runtime configuration}
+    environment:
+      API_BIND_HOST: 0.0.0.0
+      TRUST_PROXY: "false"
+    ports:
+      - "127.0.0.1:${PILOT_API_PORT:?Set a distinct API port}:5000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  admin:
+    build: ./admin
+    environment:
+      API_UPSTREAM_URL: http://api:5000
+      API_UPSTREAM_HOST: api:5000
+    ports:
+      - "127.0.0.1:${PILOT_ADMIN_PORT:?Set a distinct admin port}:8080"
+  portal:
+    build: ./portal
+    environment:
+      API_UPSTREAM_URL: http://api:5000
+      API_UPSTREAM_HOST: api:5000
+    ports:
+      - "127.0.0.1:${PILOT_PORTAL_PORT:?Set a distinct portal port}:8080"

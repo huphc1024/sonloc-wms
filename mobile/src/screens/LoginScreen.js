@@ -291,7 +291,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: 11,
     color: colors.textMuted,
-    letterSpacing: 1.5,
+    textAlign: 'center',
     marginTop: 4,
   },
   form: {

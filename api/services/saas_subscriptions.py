@@ -1,0 +1,178 @@
+"""Storage and permissions for the Sơn Lộc service operator."""
+
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+from zoneinfo import ZoneInfo
+
+from flask import current_app, g
+from sqlalchemy import text
+
+
+def can_manage_subscriptions():
+    operators = current_app.config["WMS_SAAS_OPERATOR_IDS"]
+    if not operators or g.current_user.get("role") != "ADMIN":
+        return False
+    row = g.db.execute(
+        text("SELECT external_id FROM users WHERE user_id = :id AND is_active IS TRUE AND role = 'ADMIN'"),
+        {"id": g.current_user["user_id"]},
+    ).first()
+    return row is not None and str(row.external_id) in operators
+
+
+def initialize_subscription_database(path):
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
+    os.close(fd)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                tenant TEXT PRIMARY KEY,
+                renewal_date TEXT NOT NULL,
+                payment_status TEXT NOT NULL CHECK (payment_status IN ('pending','paid','failed')),
+                revision INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS subscription_history (
+                id INTEGER PRIMARY KEY,
+                tenant TEXT NOT NULL REFERENCES subscriptions(tenant),
+                changed_at TEXT NOT NULL,
+                operator TEXT NOT NULL,
+                previous TEXT,
+                current TEXT NOT NULL,
+                note TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS subscription_history_tenant
+                ON subscription_history(tenant, id DESC);
+            CREATE TABLE IF NOT EXISTS tenant_environments (
+                tenant TEXT PRIMARY KEY,
+                company_name TEXT NOT NULL,
+                environment TEXT NOT NULL CHECK (environment IN ('pilot','staging','production')),
+                status TEXT NOT NULL CHECK (status IN ('planned','ready','suspended','retired')),
+                admin_url TEXT,
+                portal_url TEXT,
+                app_version TEXT,
+                schema_version TEXT,
+                revision INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS tenant_environment_history (
+                id INTEGER PRIMARY KEY,
+                tenant TEXT NOT NULL REFERENCES tenant_environments(tenant),
+                changed_at TEXT NOT NULL,
+                operator TEXT NOT NULL,
+                previous TEXT,
+                current TEXT NOT NULL,
+                note TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
+                ON tenant_environment_history(tenant, id DESC);
+        """)
+
+
+def connect():
+    path = Path(current_app.config["WMS_SAAS_DATABASE"])
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+def list_subscriptions(tenant):
+    with closing(connect()) as db:
+        db.execute("BEGIN")
+        subscriptions = [dict(row) for row in db.execute(
+            "SELECT * FROM subscriptions ORDER BY renewal_date, tenant"
+        )]
+        history = [
+            {**row, "previous": json.loads(row["previous"]) if row["previous"] else None,
+             "current": json.loads(row["current"])}
+            for row in db.execute(
+                "SELECT * FROM subscription_history WHERE tenant = ? ORDER BY id DESC", (tenant,)
+            )
+        ]
+    return {
+        "subscriptions": subscriptions,
+        "history": history,
+        "today": datetime.now(ZoneInfo("Asia/Bangkok")).date().isoformat(),
+    }
+
+
+def save_subscription(tenant, current, revision, note):
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM subscriptions WHERE tenant = ?", (tenant,)).fetchone()
+        if revision != (row["revision"] if row else 0):
+            return False
+        previous = {key: row[key] for key in current} if row else None
+        if previous != current:
+            db.execute("""
+                INSERT INTO subscriptions (tenant, renewal_date, payment_status, revision)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (tenant) DO UPDATE SET renewal_date = excluded.renewal_date,
+                    payment_status = excluded.payment_status, revision = excluded.revision
+            """, (tenant, current["renewal_date"], current["payment_status"], revision + 1))
+            db.execute("""
+                INSERT INTO subscription_history (tenant, changed_at, operator, previous, current, note)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  g.current_user["username"], json.dumps(previous) if previous else None,
+                  json.dumps(current), note))
+    return True
+
+
+def list_tenant_environments(tenant):
+    with closing(connect()) as db:
+        db.execute("BEGIN")
+        environments = [dict(row) for row in db.execute("""
+            SELECT env.*, sub.renewal_date, sub.payment_status
+            FROM tenant_environments env
+            LEFT JOIN subscriptions sub ON sub.tenant = env.tenant
+            ORDER BY env.tenant
+        """)]
+        history = [
+            {**row, "previous": json.loads(row["previous"]) if row["previous"] else None,
+             "current": json.loads(row["current"])}
+            for row in db.execute(
+                "SELECT * FROM tenant_environment_history WHERE tenant = ? ORDER BY id DESC LIMIT 100",
+                (tenant,),
+            )
+        ]
+    return {"environments": environments, "history": history}
+
+
+def save_tenant_environment(tenant, current, revision, note):
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM tenant_environments WHERE tenant = ?", (tenant,)).fetchone()
+        if revision != (row["revision"] if row else 0):
+            return False
+        previous = {key: row[key] for key in current} if row else None
+        if previous == current:
+            return True
+        db.execute("""
+            INSERT INTO tenant_environments (
+                tenant, company_name, environment, status, admin_url,
+                portal_url, app_version, schema_version, revision
+            ) VALUES (
+                :tenant, :company_name, :environment, :status, :admin_url,
+                :portal_url, :app_version, :schema_version, :revision
+            )
+            ON CONFLICT (tenant) DO UPDATE SET
+                company_name = excluded.company_name,
+                environment = excluded.environment,
+                status = excluded.status,
+                admin_url = excluded.admin_url,
+                portal_url = excluded.portal_url,
+                app_version = excluded.app_version,
+                schema_version = excluded.schema_version,
+                revision = excluded.revision
+        """, {**current, "tenant": tenant, "revision": revision + 1})
+        db.execute("""
+            INSERT INTO tenant_environment_history (
+                tenant, changed_at, operator, previous, current, note
+            ) VALUES (?, ?, ?, ?, ?, ?)
+        """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              g.current_user["username"], json.dumps(previous) if previous else None,
+              json.dumps(current), note))
+    return True

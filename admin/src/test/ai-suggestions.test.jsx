@@ -78,7 +78,7 @@ describe('AiSuggestions', () => {
     expect(postMock).toHaveBeenCalledWith('/admin/ai/replenishment', { warehouse_id: 7, lang: 'en' });
     expect(view.getByText('High')).toBeInTheDocument();
     expect(view.getByText('Stock below minimum')).toBeInTheDocument();
-    expect(view.getByText('SKU SKU-A')).toBeInTheDocument();
+    expect(view.getByRole('link', { name: 'SKU SKU-A' })).toHaveAttribute('href', '/items?q=SKU-A');
     expect(view.getByText('Bin A-01')).toBeInTheDocument();
     expect(view.getByText('Qty 12')).toBeInTheDocument();
     expect(view.getByText('Due 2026-10-20')).toBeInTheDocument();

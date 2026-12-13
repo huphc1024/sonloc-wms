@@ -1,8 +1,10 @@
-# Sơn Lộc WMS
+# TP Flow
 
-**Hệ thống quản lý kho (WMS) của công ty Sơn Lộc** — nhận hàng, cất hàng, soạn hàng, đóng gói, giao hàng, kiểm kê và chuyển kho, chạy trên máy quét mã vạch cầm tay và trang quản trị web.
+**Khớp từng chuyến, chốt cước nhanh.**
 
-Sơn Lộc WMS không phải ERP: hệ thống xử lý lớp thực thi kho vật lý và kết nối với ERP / hệ thống bán hàng hiện có qua API (inbound, polling, webhook, connector).
+**Hệ thống quản lý kho (WMS) TP Flow** — nhận hàng, cất hàng, soạn hàng, đóng gói, giao hàng, kiểm kê và chuyển kho, chạy trên máy quét mã vạch cầm tay và trang quản trị web.
+
+TP Flow không phải ERP: hệ thống xử lý lớp thực thi kho vật lý và kết nối với ERP / hệ thống bán hàng hiện có qua API (inbound, polling, webhook, connector).
 
 ## Thành phần
 
@@ -59,4 +61,4 @@ cd mobile && npx vitest run
 ## Giấy phép
 
 Phần mềm độc quyền của Sơn Lộc — xem [LICENSE-PROPRIETARY.md](LICENSE-PROPRIETARY.md).
-Sơn Lộc WMS được phát triển từ Sentry WMS (Apache License 2.0); các phần gốc vẫn theo giấy phép đó — xem [LICENSE](LICENSE) và [NOTICE](NOTICE).
+TP Flow được phát triển từ Sentry WMS (Apache License 2.0); các phần gốc vẫn theo giấy phép đó — xem [LICENSE](LICENSE) và [NOTICE](NOTICE).

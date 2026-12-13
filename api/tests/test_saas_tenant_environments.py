@@ -1,0 +1,96 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+from flask import Flask
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+import models.database
+from routes.admin import admin_bp
+from services.auth_service import generate_token
+from services.saas_subscriptions import initialize_subscription_database
+
+
+@pytest.fixture
+def console(tmp_path, monkeypatch):
+    path = tmp_path / "operator.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            CREATE TABLE subscriptions (
+                tenant TEXT PRIMARY KEY,
+                renewal_date TEXT NOT NULL,
+                payment_status TEXT NOT NULL,
+                revision INTEGER NOT NULL
+            );
+            INSERT INTO subscriptions VALUES ('alpha', '2027-01-10', 'paid', 1);
+        """)
+    initialize_subscription_database(path)
+    initialize_subscription_database(path)
+
+    staff_engine = create_engine("sqlite://")
+    with staff_engine.begin() as db:
+        db.execute(text("""
+            CREATE TABLE users (
+                user_id INTEGER PRIMARY KEY, external_id TEXT, role TEXT, is_active BOOLEAN,
+                warehouse_ids TEXT, password_changed_at TEXT, must_change_password BOOLEAN
+            )
+        """))
+        db.execute(text("INSERT INTO users VALUES (1, 'operator-id', 'ADMIN', 1, NULL, NULL, 0)"))
+        db.execute(text("INSERT INTO users VALUES (2, 'customer-admin-id', 'ADMIN', 1, NULL, NULL, 0)"))
+    monkeypatch.setattr(models.database, "SessionLocal", sessionmaker(bind=staff_engine))
+
+    app = Flask(__name__)
+    app.config.update(TESTING=True, WMS_SAAS_DATABASE=path, WMS_SAAS_OPERATOR_IDS={"operator-id"})
+    app.register_blueprint(admin_bp, url_prefix="/api/admin")
+
+    def auth(user_id):
+        token = generate_token({
+            "user_id": user_id, "username": "staff", "role": "ADMIN", "warehouse_id": None,
+        })
+        return {"Authorization": f"Bearer {token}"}
+
+    with app.test_client() as client:
+        yield client, auth(1), auth(2)
+    staff_engine.dispose()
+
+
+ENDPOINT = "/api/admin/tenant-environments"
+NEW_RECORD = {
+    "tenant": "alpha", "company_name": "Alpha", "environment": "pilot", "status": "planned",
+    "admin_url": "http://localhost:5611", "portal_url": "http://localhost:5711",
+    "app_version": "1.0.0", "schema_version": "097", "revision": 0,
+}
+
+
+def test_tracks_versions_without_changing_subscription(console):
+    client, operator, _ = console
+    assert client.post(ENDPOINT, headers=operator, json=NEW_RECORD).status_code == 200
+    assert client.post(ENDPOINT, headers=operator, json=NEW_RECORD).status_code == 409
+    update = {**NEW_RECORD, "status": "ready", "app_version": "1.0.1", "revision": 1, "note": "Smoke checks"}
+    assert client.post(ENDPOINT, headers=operator, json=update).status_code == 200
+    assert client.post(ENDPOINT, headers=operator, json={**update, "revision": 2}).status_code == 200
+
+    response = client.get(f"{ENDPOINT}?tenant=alpha", headers=operator)
+    assert response.headers["Cache-Control"] == "no-store"
+    row, = response.json["environments"]
+    assert (row["admin_url"], row["status"], row["revision"]) == ("http://localhost:5611/", "ready", 2)
+    assert (row["renewal_date"], row["payment_status"]) == ("2027-01-10", "paid")
+    updated, created = response.json["history"]
+    assert updated["previous"]["app_version"] == "1.0.0"
+    assert updated["current"]["app_version"] == "1.0.1"
+    assert updated["note"] == "Smoke checks"
+    assert created["previous"] is None
+    assert client.get(f"{ENDPOINT}?tenant=beta", headers=operator).json["history"] == []
+
+
+def test_requires_operator_and_rejects_addresses_with_private_components(console):
+    client, operator, other_admin = console
+    assert client.get(ENDPOINT).status_code == 401
+    assert client.get(ENDPOINT, headers=other_admin).status_code == 403
+    assert client.post(ENDPOINT, headers=other_admin, json=NEW_RECORD).status_code == 403
+    for address in ("javascript:alert(1)", "https://user@pilot.example/", "https://pilot.example/?token=fixture"):
+        payload = {**NEW_RECORD, "portal_url": address}
+        assert client.post(ENDPOINT, headers=operator, json=payload).status_code == 400
+    assert client.post(ENDPOINT, headers=operator, json=[NEW_RECORD]).status_code == 400
+    assert client.get(ENDPOINT, headers=operator).json["environments"] == []
