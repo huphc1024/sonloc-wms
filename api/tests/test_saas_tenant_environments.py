@@ -94,3 +94,32 @@ def test_requires_operator_and_rejects_addresses_with_private_components(console
         assert client.post(ENDPOINT, headers=operator, json=payload).status_code == 400
     assert client.post(ENDPOINT, headers=operator, json=[NEW_RECORD]).status_code == 400
     assert client.get(ENDPOINT, headers=operator).json["environments"] == []
+
+
+def test_rejects_subscription_array_without_changing_data_or_history(console):
+    client, operator, _ = console
+    endpoint = "/api/admin/subscriptions"
+    subscription = {
+        "tenant": "alpha", "renewal_date": "2027-02-10", "payment_status": "pending", "revision": 1,
+    }
+    assert client.post(endpoint, headers=operator, json=subscription).status_code == 200
+    before = client.get(f"{endpoint}?tenant=alpha", headers=operator).json
+
+    update = {**subscription, "revision": 2, "payment_status": "paid"}
+    response = client.post(endpoint, headers=operator, json=[update])
+    assert response.status_code == 400
+    assert response.json["error"] == "validation_error"
+    after = client.get(f"{endpoint}?tenant=alpha", headers=operator).json
+    assert after["subscriptions"] == before["subscriptions"]
+    assert after["history"] == before["history"]
+
+
+def test_rejects_boolean_tenant_environment_revision_without_writing_data_or_history(console):
+    client, operator, _ = console
+    listing = f"{ENDPOINT}?tenant=alpha"
+    before = client.get(listing, headers=operator).json
+
+    response = client.post(ENDPOINT, headers=operator, json={**NEW_RECORD, "revision": False})
+    assert response.status_code == 400
+    assert response.json["error"] == "validation_error"
+    assert client.get(listing, headers=operator).json == before
