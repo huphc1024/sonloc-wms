@@ -1,0 +1,458 @@
+{
+  "schema": {
+    "filename": "schema.sql",
+    "sha256": "3d3492db81eeed0a890b07efd0eb46cb262dca109ca43a5d8d7d8a27aa5b0159"
+  },
+  "migrations": [
+    {
+      "id": 8,
+      "filename": "008_wave_picking.sql",
+      "sha256": "e29864137a9758ceb5f7d5754dd812bad827258d48db7b30bd70328d9fbade38"
+    },
+    {
+      "id": 9,
+      "filename": "009_mobile_app.sql",
+      "sha256": "5ca73f137b5745303e26fe377de95d323e1c9722b9e1fbb527536c213723637a"
+    },
+    {
+      "id": 10,
+      "filename": "010_pack_ship_separation.sql",
+      "sha256": "836554e1af1467978bc0d62dc9dd43ab8d8024645128cd1cef0e24e222313bf7"
+    },
+    {
+      "id": 11,
+      "filename": "011_bin_type_qc_used.sql",
+      "sha256": "c1f4b7bb9ecf5b23141ce8aec0fc0d39421b616ba31316d0806e56d52a2fab88"
+    },
+    {
+      "id": 12,
+      "filename": "012_cycle_count_pending_audit.sql",
+      "sha256": "47072e1ab1a6a1ed3c35a572fa3ade12d56508203de65836d13bda86f92478fd"
+    },
+    {
+      "id": 13,
+      "filename": "013_admin_panel_batch3.sql",
+      "sha256": "05d5ac6a049711c82e60dcde621f4f99291cf63be2f7e6a930b7a46564326fd5"
+    },
+    {
+      "id": 14,
+      "filename": "014_password_changed_at.sql",
+      "sha256": "35789690e7379ed8e8f2290c3eadfff011dc8edf92fd119bcf025e2e9cdb31d1"
+    },
+    {
+      "id": 15,
+      "filename": "015_login_attempts.sql",
+      "sha256": "573b076f1bf455ae5f3c2305259d565ea7d5ee22e58a8c749a9175a13dc779a3"
+    },
+    {
+      "id": 16,
+      "filename": "016_audit_log_tamper_resistance.sql",
+      "sha256": "c3d0533145ed5a581dfb93a5b5b5ae1a4c25dd6ff2b2cbf322bf05ed189d566a"
+    },
+    {
+      "id": 17,
+      "filename": "017_sync_state_running_since.sql",
+      "sha256": "95737cad97b785b519a6ba220307cba5f35ff919f5939629e791b7d95341241b"
+    },
+    {
+      "id": 18,
+      "filename": "018_sync_state_run_id.sql",
+      "sha256": "fdd2573646e7a19c3cbaaa70ed7d9dbb1f4e73ec221d15d522941370831f7777"
+    },
+    {
+      "id": 19,
+      "filename": "019_must_change_password.sql",
+      "sha256": "154bea4ebb2f27161a3a49b52857ea469d30a71995084ee3e8f73362bd9f883e"
+    },
+    {
+      "id": 20,
+      "filename": "020_integration_events.sql",
+      "sha256": "8cc35a9f531e0704f2187fab0dc64b27895c08557847f5e0d148a0592f0c0841"
+    },
+    {
+      "id": 21,
+      "filename": "021_consumer_groups.sql",
+      "sha256": "ef89fd6291c6652b5b237cbe86e5d8526eedb6a4f12de9777b3c6f2a8a2d5a1d"
+    },
+    {
+      "id": 22,
+      "filename": "022_credential_type.sql",
+      "sha256": "8dbb3a2b0ec3a6427771489aede3694094e15e9450f5df59176e9a1f7c781f34"
+    },
+    {
+      "id": 23,
+      "filename": "023_wms_tokens.sql",
+      "sha256": "4911b3df3f2a4b272cc20a2bba85e6feac5937c1636ec01029d45505cfd456c8"
+    },
+    {
+      "id": 24,
+      "filename": "024_snapshot_scans.sql",
+      "sha256": "a48e455b140eddd319b3682e11082c7dcf774d1438da39a9a3c1e02905115084"
+    },
+    {
+      "id": 25,
+      "filename": "025_drop_external_id_default.sql",
+      "sha256": "8b316daeec45ff2d9c19525560e38acd455e3f3f468ac386139bb6ada1fa6c19"
+    },
+    {
+      "id": 26,
+      "filename": "026_backfill_token_endpoints.sql",
+      "sha256": "993e49874dfff92f5f79f1e4e171d743de14644152af649c83a026bc611fd4ec"
+    },
+    {
+      "id": 27,
+      "filename": "027_consumer_groups_tombstones.sql",
+      "sha256": "381801400a7447e507138f6f34785f36849e0e78fe2ab838218d530522b566af"
+    },
+    {
+      "id": 28,
+      "filename": "028_wms_tokens_audit.sql",
+      "sha256": "fecb72a9c76263320237af35d98a47dd65c4a111fc9a9fb28845a934b4f092cf"
+    },
+    {
+      "id": 29,
+      "filename": "029_webhook_subscriptions_and_secrets.sql",
+      "sha256": "061b330bd7938c15f340d9c3503801085d8b03854ee22f77bb127d22b64d8d13"
+    },
+    {
+      "id": 30,
+      "filename": "030_webhook_deliveries.sql",
+      "sha256": "3b5d11ccc6cc4e866738cda1a68b1bfb07eed97f224aceb41151e0c5833fd021"
+    },
+    {
+      "id": 31,
+      "filename": "031_integration_events_notify.sql",
+      "sha256": "37df9525e3017e3b95133edbd1f790e6b8637208fca14dc410b61ff929de33c6"
+    },
+    {
+      "id": 32,
+      "filename": "032_webhook_audit_triggers.sql",
+      "sha256": "3017d7f543ba3b6e9a1f63d88111fa407b35a43055725bd8ed0f782b17beba7f"
+    },
+    {
+      "id": 33,
+      "filename": "033_webhook_subscriptions_tombstones.sql",
+      "sha256": "5154c184715f924f9991431081d1000b3d440f66ef60e915790a46ecd687b0cf"
+    },
+    {
+      "id": 34,
+      "filename": "034_webhook_tombstones_canonical.sql",
+      "sha256": "0f06f04f8f03d68d53bbe3453aa33bc0db12edb7fa93fd052db4670793c363e0"
+    },
+    {
+      "id": 35,
+      "filename": "035_webhook_deliveries_audit.sql",
+      "sha256": "45dae90bac213d0f647acfe9da374ef68032e5d410287a58f07c6682420be117"
+    },
+    {
+      "id": 36,
+      "filename": "036_webhook_subscriptions_status_check.sql",
+      "sha256": "2796d81c281a33e2b68afa6d2ded8d90d4325e88196d5d84168a0d89c7523c44"
+    },
+    {
+      "id": 37,
+      "filename": "037_wms_tokens_inbound_columns.sql",
+      "sha256": "bd0f17499374c655af155e75cb124143f3497b0a854f4bc3b1809cbb5385c58c"
+    },
+    {
+      "id": 38,
+      "filename": "038_cross_system_mappings.sql",
+      "sha256": "1a7cce4817d0879ddec7feb973d46659055b2e8bb5a5ac6ce956eb3725b5f3d7"
+    },
+    {
+      "id": 39,
+      "filename": "039_inbound_sales_orders.sql",
+      "sha256": "2cc36177a3b9854fb8bf1c96ed8622ed1086b0497e79d518819ef75fa19343da"
+    },
+    {
+      "id": 40,
+      "filename": "040_inbound_items.sql",
+      "sha256": "8d2009687401fc3e7945c264fa3eaec4a144790e517743038b0966f070f892f8"
+    },
+    {
+      "id": 41,
+      "filename": "041_inbound_customers.sql",
+      "sha256": "2864ce7bbc39fe18f8b492289783d5cf36dbb783a659c220fdd06de8f63117f0"
+    },
+    {
+      "id": 42,
+      "filename": "042_inbound_vendors.sql",
+      "sha256": "942e9977fe834fbf55fb69f1f44f857cf616cc969d6e469400c202d6e2f05c73"
+    },
+    {
+      "id": 43,
+      "filename": "043_inbound_purchase_orders.sql",
+      "sha256": "be7801054158aac82e6941d642119f9c6c4f4410a0996036ac8afb3e65b8b5a3"
+    },
+    {
+      "id": 44,
+      "filename": "044_inbound_retention_beat.sql",
+      "sha256": "8361a2f51e963b982db6f82ad847c806ec5e75e6a9fb61540b80a59d165480d8"
+    },
+    {
+      "id": 45,
+      "filename": "045_inbound_source_payload_nullable.sql",
+      "sha256": "b0023b6b7a9de1456fc70356458db790076301cd66a4522845348353ffeb9fec"
+    },
+    {
+      "id": 46,
+      "filename": "046_sales_orders_billing_shipping_address.sql",
+      "sha256": "f7aacb28d79d87ea47867231c3faf62de295ebcc0ad364c8b3554c318d91c9ad"
+    },
+    {
+      "id": 47,
+      "filename": "047_audit_log_chain_serialization.sql",
+      "sha256": "d39b695644bd7ba0920e4e801b53cb406cded66551c91893cca9a86ee1a7cc64"
+    },
+    {
+      "id": 48,
+      "filename": "048_wms_tokens_revocation_notify.sql",
+      "sha256": "a1d85260f30ce4ffdf9133f8b0c625ecb46bef12fd21bc8cf0521d6b605c9079"
+    },
+    {
+      "id": 49,
+      "filename": "049_transfer_orders.sql",
+      "sha256": "74ae94351ae982d6a717702b767acff307c93e17fcd9d8cd43182ff173d4ef96"
+    },
+    {
+      "id": 50,
+      "filename": "050_so_order_total_shipping_paid.sql",
+      "sha256": "7466bebabc1ee64d07d07b1bc5cccc84b46ec8639547a5546c0327ddf3f6af93"
+    },
+    {
+      "id": 51,
+      "filename": "051_user_dashboard_preferences.sql",
+      "sha256": "88b1ba0c0032e1a73f577bc760f8aa43934629efb67b7d353044352b4ea5e85d"
+    },
+    {
+      "id": 52,
+      "filename": "052_mapping_override_per_token.sql",
+      "sha256": "641be14ca8816453a100643805a849689e72225625b98cda0e0d6b9266ae2a2d"
+    },
+    {
+      "id": 53,
+      "filename": "053_sales_orders_structured_address.sql",
+      "sha256": "c4bb27db498bce7c2f5f088e3500d4ba388bcbc664c8655ef85c9540e56a091b"
+    },
+    {
+      "id": 54,
+      "filename": "054_dockd_integration.sql",
+      "sha256": "a537ac129e1c49e9eb21ed45493ba8e61abf049310f31e1cd2d0986ced09b361"
+    },
+    {
+      "id": 55,
+      "filename": "055_sales_orders_memo.sql",
+      "sha256": "a7c96096ac8007356376a2f6763276cf4658a1cd5058b0d529266e6a7bc70912"
+    },
+    {
+      "id": 56,
+      "filename": "056_sales_orders_pos_columns.sql",
+      "sha256": "557b58a1db05ecfce01d8d3fb6cc27c5db474a49a5bf3e2024398220b14fd94c"
+    },
+    {
+      "id": 57,
+      "filename": "057_audit_log_chain_hash_utf8.sql",
+      "sha256": "a129f3f7b5c76646c3f0d23cb54e5f62636c8384e3c892c02d094c619b5cbeff"
+    },
+    {
+      "id": 58,
+      "filename": "058_pick_tasks_line_fk_set_null.sql",
+      "sha256": "0cba633ed77c4e065f6866ea29967c577c9923aca616a496d074e62c8e9d8371"
+    },
+    {
+      "id": 59,
+      "filename": "059_wave_pick_breakdown_line_fk_set_null.sql",
+      "sha256": "caa883947f62ef60fff4294ccb66a3b9ce97e632f195e2872d67f06934a843ec"
+    },
+    {
+      "id": 60,
+      "filename": "060_remove_picking_packing_statuses.sql",
+      "sha256": "df7d7e7fd4df470f3477aac045b5f276688f8a4dfa9498c4d9bd4130e2d7b020"
+    },
+    {
+      "id": 61,
+      "filename": "061_user_page_permissions.sql",
+      "sha256": "b6dca9376f72efc95958f9bb20585301aa0e6b9ae7462a298e8cb00cfcf87e57"
+    },
+    {
+      "id": 62,
+      "filename": "062_sales_orders_source_system.sql",
+      "sha256": "e5bfce854e8e11c7db9661b252e9a10ed9c202a0f0e8f2d7d54c7f926bb5df24"
+    },
+    {
+      "id": 63,
+      "filename": "063_sales_orders_order_origin.sql",
+      "sha256": "4e3f2511dbba9c6aee8add2914309ed7f3dd17731582c90e5c77a08e10d8e002"
+    },
+    {
+      "id": 64,
+      "filename": "064_sales_orders_printed_at.sql",
+      "sha256": "d98ddb4c981352e7bd60a201021ae2663999af904f218521384c93e5ae15e142"
+    },
+    {
+      "id": 65,
+      "filename": "065_drop_retired_page_keys.sql",
+      "sha256": "995648cde97dce63727214fc5fe08485d059a7c34999d1997754f399a9fcb21a"
+    },
+    {
+      "id": 66,
+      "filename": "066_sales_orders_fraud_review_status.sql",
+      "sha256": "6e3653ae4277bbdd42a27b93167ef02d2e2d90dd91fd8878b4a86be93c03f5b5"
+    },
+    {
+      "id": 67,
+      "filename": "067_partial_fulfill_backorders.sql",
+      "sha256": "cdc7b8f71f42ae0e8313a57aa52dc12c532cb508f5b75de83c542cc65b98c4a6"
+    },
+    {
+      "id": 68,
+      "filename": "068_notification_webhooks.sql",
+      "sha256": "2eea9a162300f398a41ad0ca24bd03fecdb4a4e0edc5d03692ba09d712f6e391"
+    },
+    {
+      "id": 69,
+      "filename": "069_preferred_bins_unique_priority.sql",
+      "sha256": "1f0b75faa5be12921d9189eba42789d2044e0d830a9cf0a65f63df8c17173b12"
+    },
+    {
+      "id": 70,
+      "filename": "070_sales_orders_order_type_post_fulfillment.sql",
+      "sha256": "5d5e83cb612136d5d11d88e4bf649bea2996e8a8b4f2b0285a281b927286d524"
+    },
+    {
+      "id": 71,
+      "filename": "071_sales_order_lines_original_line_link.sql",
+      "sha256": "6c244d8c695cc6feb9a338e1cb4304036670ce6ca91f876042c811aa98d1627d"
+    },
+    {
+      "id": 72,
+      "filename": "072_return_receipt_support.sql",
+      "sha256": "fe963bad106ee2dcac4e0b7cc36dc950d2e9e8bc872b6f0bc24170b7c054de75"
+    },
+    {
+      "id": 73,
+      "filename": "073_sales_orders_so_number_widen.sql",
+      "sha256": "d7fad1780e7757c9ae6d2c55d840d367f269be7a553b5d475fbe309272ef59b6"
+    },
+    {
+      "id": 74,
+      "filename": "074_backfill_refunded_status.sql",
+      "sha256": "cee4fbad4671f9880672658538737d7b85fe3635943a9ce4845e69ebc073f82e"
+    },
+    {
+      "id": 75,
+      "filename": "075_channel_availability.sql",
+      "sha256": "1b2cbae81ec51aa1035f532ea35a80a3b22f69995bf3cccfb0bf5f7a5df0d5e4"
+    },
+    {
+      "id": 76,
+      "filename": "076_sales_orders_void_return.sql",
+      "sha256": "2f58f19743d2d0a90d17aee06f8ba01ee53c8a820c546e28f64b118e6947adbe"
+    },
+    {
+      "id": 77,
+      "filename": "077_purchase_order_lines_po_item_index.sql",
+      "sha256": "712b3643360affa000e1358b605575e2b66a45f973a1d1f2462ab129a29361d2"
+    },
+    {
+      "id": 78,
+      "filename": "078_sales_orders_customer_email.sql",
+      "sha256": "3fdfabb8b0bb83ce81d554374be600f2265c67a118e0b4541f5c7bfe69c409b8"
+    },
+    {
+      "id": 79,
+      "filename": "079_items_mpn.sql",
+      "sha256": "c836707d434270cfed17eba45d084083151c1caf46847ad2aca368ba38fecdcf"
+    },
+    {
+      "id": 80,
+      "filename": "080_cycle_count_lines_unique.sql",
+      "sha256": "03438e79a3960035cbd55a3be88fa6c6eb7048045ba5bc202654f2f10d6bf3b7"
+    },
+    {
+      "id": 81,
+      "filename": "081_backorder_release_comment.sql",
+      "sha256": "2de299227444be6627126830bbeb33304f53e547ad4d8f2a02d41ac290bfe1d7"
+    },
+    {
+      "id": 82,
+      "filename": "082_warehouse_map.sql",
+      "sha256": "cc4b9ebca124f0b360c8b2b0d38438f5aa31de6fca7dea2d0ee28452ed602ad2"
+    },
+    {
+      "id": 83,
+      "filename": "083_item_storage_profile.sql",
+      "sha256": "6c242053854a689e7358776c6c2380bd7fdc451191b9f77d4322618f54208655"
+    },
+    {
+      "id": 84,
+      "filename": "084_create_pallets.sql",
+      "sha256": "03d65312b1b7bfa14cfdb93a41b75c411dcdcc7004b1f3ecbea3b6f2bea7f3cd"
+    },
+    {
+      "id": 85,
+      "filename": "085_billing.sql",
+      "sha256": "6579754d84e7baefce0c55b9a214a0e74d76dd625e11ae5c32a7014b76084e85"
+    },
+    {
+      "id": 86,
+      "filename": "086_vehicle_movements.sql",
+      "sha256": "82c253898da78af1f89fb5c8a921fb08dfd4d004617674f50fe93654ace3bf78"
+    },
+    {
+      "id": 87,
+      "filename": "087_pallet_customer.sql",
+      "sha256": "bd893c8fcceb750de33c2c6f45b64a7da2f513ff9ea556c9dd40ed8ce715424b"
+    },
+    {
+      "id": 88,
+      "filename": "088_pallet_expiry_fefo.sql",
+      "sha256": "0003040827141cd6f2694e3a6d5ea68aa28be28433e5be768e0428ba291b3442"
+    },
+    {
+      "id": 89,
+      "filename": "089_warehouse_layout.sql",
+      "sha256": "c46c293a5d80d7b9a1a1dcdef37f45db320b0d3d82c5c82caefefcce9bb5aecd"
+    },
+    {
+      "id": 90,
+      "filename": "090_warehouse_layout_phase2.sql",
+      "sha256": "0b93412b6fb7553f409dbadf749008f40d0051dbac12c58d9636f2753e01efd7"
+    },
+    {
+      "id": 91,
+      "filename": "091_customer_contracts_billing.sql",
+      "sha256": "d171c32604b96fab36027936a43e027ddb094f04eb452182e95c801d3c341832"
+    },
+    {
+      "id": 92,
+      "filename": "092_vehicle_gate_sessions.sql",
+      "sha256": "01773ca6ce8c05ad767175c80927f5bbd2b520ea45f6b80c6cd46c74c4b92cfc"
+    },
+    {
+      "id": 93,
+      "filename": "093_customer_ownership.sql",
+      "sha256": "7396f72e77030b842d64d66aaf8c68155a71daa1863e0a99f7a858cfcb6b1dee"
+    },
+    {
+      "id": 94,
+      "filename": "094_customer_users.sql",
+      "sha256": "24e3f3e0e24034783488d70e55c7b66b3d1c8d32a7b4f6e3d0db406138f9ca13"
+    },
+    {
+      "id": 95,
+      "filename": "095_customer_token_scope.sql",
+      "sha256": "f49fb2e4aad6c9013077caaf78b743cfea2d0fba6e246998ed0ae335aa773dde"
+    },
+    {
+      "id": 96,
+      "filename": "096_portal_order_seq.sql",
+      "sha256": "6ea6e492c6f800b13f091ff3fa089f1a0b2e61a2f335216d9bae4a86a3937df4"
+    },
+    {
+      "id": 97,
+      "filename": "097_ai_feedback.sql",
+      "sha256": "fb9a79f3d35aa17f785f80180b186cba7b194c9a29bacd3c55696758c37ad934"
+    }
+  ]
+}
