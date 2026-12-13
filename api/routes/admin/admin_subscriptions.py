@@ -51,6 +51,8 @@ def subscriptions():
 def update_subscription():
     if not can_manage_subscriptions():
         return jsonify({"error": "Permission denied"}), 403
+    if request.mimetype == "application/json" and isinstance(request.get_json(silent=True), list):
+        return jsonify({"error": "validation_error"}), 400
     return _save_subscription()
 
 
@@ -73,6 +75,13 @@ class SaveTenantEnvironmentRequest(BaseModel):
     schema_version: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}$")
     revision: int = Field(ge=0, le=2**53 - 1)
     note: str = Field(default="", max_length=500)
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def reject_boolean_revision(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Revision must be an integer")
+        return value
 
     @field_validator("admin_url", "portal_url")
     @classmethod
