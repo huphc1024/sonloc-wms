@@ -270,6 +270,171 @@ class TestOpenWithAllocation:
         assert batch_orders == 0
 
 
+def _create_combined_wave(*, split=False):
+    from models import database
+    from services.picking_service import wave_create
+
+    item_id = _insert_item()
+    _set_inv(item_id, bin_id=3, qty_on_hand=8 if split else 20, qty_allocated=2)
+    if split:
+        _set_inv(item_id, bin_id=4, qty_on_hand=12)
+    unrelated = _insert_so()
+    _insert_so_line(unrelated, item_id, qty_allocated=2)
+    orders = [_insert_so(), _insert_so()]
+    quantities = [3, 4]
+    lines = [
+        _insert_so_line(order, item_id, qty_ordered=qty)
+        for order, qty in zip(orders, quantities)
+    ]
+    with database.SessionLocal() as session:
+        batch_id = wave_create(session, orders, 1, "admin")["batch_id"]
+    return batch_id, item_id, unrelated, orders, lines, quantities
+
+
+@pytest.fixture
+def combined_wave(_db_transaction):
+    return _create_combined_wave()
+
+
+def _wave_state(db, batch_id):
+    params = {"batch": batch_id}
+    return (
+        db.execute(sa_text("""
+            SELECT pick_task_id, so_id, so_line_id, quantity_to_pick, status
+              FROM pick_tasks WHERE batch_id = :batch ORDER BY pick_task_id
+        """), params).fetchall(),
+        db.execute(sa_text("""
+            SELECT wb.pick_task_id, wb.so_id, wb.so_line_id, wb.quantity
+              FROM wave_pick_breakdown wb JOIN pick_tasks pt USING (pick_task_id)
+             WHERE pt.batch_id = :batch ORDER BY wb.so_id, wb.pick_task_id
+        """), params).fetchall(),
+        db.execute(sa_text("""
+            SELECT so_id FROM pick_batch_orders WHERE batch_id = :batch ORDER BY so_id
+        """), params).scalars().all(),
+        db.execute(sa_text("""
+            SELECT so_id FROM wave_pick_orders WHERE batch_id = :batch ORDER BY so_id
+        """), params).scalars().all(),
+        db.execute(sa_text("""
+            SELECT total_orders, total_items FROM pick_batches WHERE batch_id = :batch
+        """), params).one(),
+    )
+
+
+def _item_order_state(db, item_id):
+    return db.execute(sa_text("""
+        SELECT so.so_id, so.status, sol.quantity_allocated
+          FROM sales_orders so JOIN sales_order_lines sol USING (so_id)
+         WHERE sol.item_id = :item ORDER BY so.so_id
+    """), {"item": item_id}).fetchall()
+
+
+@pytest.mark.parametrize("first", [0, 1], ids=["anchor-first", "contributor-first"])
+def test_admin_cancel_combined_wave_in_both_orders(
+    client, auth_headers, _db_transaction, combined_wave, first,
+):
+    db = _db_transaction
+    batch, item, unrelated, orders, lines, quantities = combined_wave
+    tasks, breakdown, _, _, totals = _wave_state(db, batch)
+    (task, anchor, anchor_line, qty, status), = tasks
+    assert (anchor, anchor_line, qty, status) == (orders[0], lines[0], 7, "PENDING")
+    assert breakdown == [(task, so, line, qty) for so, line, qty in zip(orders, lines, quantities)]
+    assert totals == (2, 7)
+    assert _get_inv(item, 3) == (20, 9)
+
+    cancelled = set()
+    for idx in (first, 1 - first):
+        target = orders[idx]
+        url = f"/api/admin/sales-orders/{target}/cancel"
+        response = client.post(url, headers=auth_headers)
+        assert response.status_code == 200, response.get_json()
+        assert response.get_json()["audit_log_id"] is not None
+        cancelled.add(target)
+
+        survivor = 1 - idx
+        if orders[survivor] not in cancelled:
+            so, line, qty = orders[survivor], lines[survivor], quantities[survivor]
+            expected_wave = ([(task, so, line, qty, "PENDING")], [(task, so, line, qty)],
+                             [so], [so], (1, qty))
+        else:
+            qty = 0
+            expected_wave = ([], [], [], [], (0, 0))
+
+        repeated = client.post(url, headers=auth_headers)
+        assert repeated.status_code == 200, repeated.get_json()
+        assert repeated.get_json()["audit_log_id"] is None
+        assert _wave_state(db, batch) == expected_wave
+        assert _get_inv(item, 3) == (20, 2 + qty)
+        assert _item_order_state(db, item) == [(unrelated, "OPEN", 2)] + [
+            (so, "CANCELLED", 0) if so in cancelled else (so, "OPEN", allocated)
+            for so, allocated in zip(orders, quantities)
+        ]
+        assert db.execute(sa_text("""
+            SELECT user_id, details->>'source', details->>'pre_status' FROM audit_log
+             WHERE entity_type = 'SO' AND entity_id = :target AND action_type = 'CANCEL'
+        """), {"target": target}).fetchall() == [("admin", "admin", "OPEN")]
+    assert db.execute(sa_text("SELECT verify_audit_log_chain()")).scalar() is None
+
+
+def test_admin_cancel_reassigns_wave_task_when_anchor_has_no_contribution(
+    client, auth_headers, _db_transaction,
+):
+    batch, item, _, orders, lines, _ = _create_combined_wave(split=True)
+    tasks, breakdown, _, _, _ = _wave_state(_db_transaction, batch)
+    first = tasks[0][0]
+    second = tasks[1][0]
+    assert tasks[1] == (second, orders[0], lines[0], 1, "PENDING")
+    assert breakdown == [
+        (first, orders[0], lines[0], 3),
+        (first, orders[1], lines[1], 3),
+        (second, orders[1], lines[1], 1),
+    ]
+
+    response = client.post(f"/api/admin/sales-orders/{orders[0]}/cancel", headers=auth_headers)
+    assert response.status_code == 200, response.get_json()
+    so, line = orders[1], lines[1]
+    assert _wave_state(_db_transaction, batch) == (
+        [(first, so, line, 3, "PENDING"), (second, so, line, 1, "PENDING")],
+        [(first, so, line, 3), (second, so, line, 1)],
+        [so], [so], (1, 4),
+    )
+    assert _get_inv(item, 3) == (8, 5)
+    assert _get_inv(item, 4) == (12, 1)
+
+
+def test_admin_cancel_combined_wave_rolls_back_on_audit_failure(
+    client, auth_headers, _db_transaction, combined_wave,
+):
+    db = _db_transaction
+    batch, item, _, orders, _, _ = combined_wave
+    wave_before = _wave_state(db, batch)
+    orders_before = _item_order_state(db, item)
+    inventory_before = _get_inv(item, 3)
+    db.execute(sa_text("""
+        CREATE FUNCTION pg_temp.reject_cancel_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'synthetic cancel audit failure'
+                USING ERRCODE = '23514', CONSTRAINT = 'reject_cancel_audit';
+        END;
+        $$;
+        CREATE TRIGGER reject_cancel_audit BEFORE INSERT ON audit_log
+        FOR EACH ROW WHEN (NEW.action_type = 'CANCEL')
+        EXECUTE FUNCTION pg_temp.reject_cancel_audit();
+    """))
+    url = f"/api/admin/sales-orders/{orders[0]}/cancel"
+    response = client.post(url, headers=auth_headers)
+    assert response.status_code == 409, response.get_json()
+    assert response.get_json()["constraint"] == "reject_cancel_audit"
+    assert _wave_state(db, batch) == wave_before
+    assert _item_order_state(db, item) == orders_before
+    assert _get_inv(item, 3) == inventory_before
+    assert db.execute(sa_text("SELECT COUNT(*) FROM audit_log WHERE action_type = 'CANCEL'")).scalar() == 0
+
+    db.execute(sa_text("DROP TRIGGER reject_cancel_audit ON audit_log"))
+    retry = client.post(url, headers=auth_headers)
+    assert retry.status_code == 200, retry.get_json()
+    assert retry.get_json()["audit_log_id"] is not None
+
+
 class TestPickedStatus:
     def test_picked_restores_to_default_receiving_bin(self, _db_transaction):
         from services.sales_order_service import cancel_sales_order

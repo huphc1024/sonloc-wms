@@ -565,8 +565,8 @@ def cancel_sales_order(
 ) -> Dict[str, Any]:
     """Cancel a sales order. Idempotent on already-cancelled.
 
-    Locks the sales_orders row with FOR UPDATE so a concurrent ship /
-    pick cannot transition past us mid-cancel. Per-status unwind:
+    Locks the sales_orders row against concurrent status updates.
+    Per-status unwind:
 
     - OPEN: release standing and pending-pick reservations, clear
       line allocation, and remove the order from its pick batches.
@@ -600,13 +600,15 @@ def cancel_sales_order(
             f"source must be one of {ALLOWED_SOURCES}; got {source!r}"
         )
 
+    # Allow wave task reassignments to take FK key-share locks on other
+    # orders while cancellations serialize on the shared inventory.
     so = db.execute(
         text(
             "SELECT so_id, so_number, external_id, status, warehouse_id, "
             "       parent_so_id, order_type, cancellation_reason "
             "  FROM sales_orders "
             " WHERE so_id = :sid "
-            " FOR UPDATE"
+            " FOR NO KEY UPDATE"
         ),
         {"sid": so_id},
     ).fetchone()
@@ -784,12 +786,13 @@ def _unwind_allocated(db, so_id: int, warehouse_id: int) -> None:
         ).fetchall()
         tasks = db.execute(
             text("""
-                SELECT pt.bin_id, pt.pallet_id, pt.so_id,
-                       SUM(pt.quantity_to_pick) AS quantity
+                SELECT pt.bin_id, pt.pallet_id, COALESCE(wb.so_id, pt.so_id) AS so_id,
+                       SUM(COALESCE(wb.quantity, pt.quantity_to_pick)) AS quantity
                   FROM pick_tasks pt JOIN pick_batches pb USING (batch_id)
+                  LEFT JOIN wave_pick_breakdown wb USING (pick_task_id)
                  WHERE pt.item_id = :iid AND pb.warehouse_id = :wid
                    AND pt.status = :pending
-                 GROUP BY pt.bin_id, pt.pallet_id, pt.so_id
+                 GROUP BY pt.bin_id, pt.pallet_id, COALESCE(wb.so_id, pt.so_id)
             """), params,
         ).fetchall()
         own_tasks = defaultdict(int)
@@ -829,14 +832,88 @@ def _unwind_allocated(db, so_id: int, warehouse_id: int) -> None:
              "WHERE so_id = :sid AND quantity_allocated > 0"),
         {"sid": so_id},
     )
+    _remove_pending_wave_contributions(db, so_id)
     db.execute(
-        text("DELETE FROM pick_tasks WHERE so_id = :sid"),
+        text("""
+            DELETE FROM pick_tasks pt WHERE pt.so_id = :sid
+               AND NOT EXISTS (
+                   SELECT 1 FROM wave_pick_breakdown wb
+                    WHERE wb.pick_task_id = pt.pick_task_id
+               )
+        """),
         {"sid": so_id},
     )
     db.execute(
         text("DELETE FROM pick_batch_orders WHERE so_id = :sid"),
         {"sid": so_id},
     )
+
+
+def _remove_pending_wave_contributions(db, so_id: int) -> None:
+    # A wave task may reference the first SO for the SKU even in bins
+    # where only later contributors have a reservation.
+    tasks = db.execute(
+        text("""
+            SELECT DISTINCT pt.pick_task_id, pt.batch_id
+              FROM pick_tasks pt JOIN wave_pick_breakdown wb USING (pick_task_id)
+             WHERE pt.status = :pending AND (pt.so_id = :sid OR wb.so_id = :sid)
+             ORDER BY pt.pick_task_id
+        """),
+        {"sid": so_id, "pending": TASK_PENDING},
+    ).fetchall()
+    if not tasks:
+        return
+
+    removed_by_batch = defaultdict(int)
+    for task in tasks:
+        params = {"tid": task.pick_task_id, "sid": so_id}
+        removed = db.execute(
+            text("""
+                DELETE FROM wave_pick_breakdown
+                 WHERE pick_task_id = :tid AND so_id = :sid
+                RETURNING quantity
+            """),
+            params,
+        ).scalars().all()
+        removed_by_batch[task.batch_id] += sum(removed)
+
+        survivor = db.execute(
+            text("""
+                SELECT so_id, so_line_id, SUM(quantity) OVER () AS quantity
+                  FROM wave_pick_breakdown WHERE pick_task_id = :tid
+                 ORDER BY id LIMIT 1
+            """),
+            params,
+        ).fetchone()
+        if survivor is None:
+            db.execute(text("DELETE FROM pick_tasks WHERE pick_task_id = :tid"), params)
+        else:
+            db.execute(
+                text("""
+                    UPDATE pick_tasks
+                       SET so_id = :sid, so_line_id = :line, quantity_to_pick = :qty
+                     WHERE pick_task_id = :tid
+                """),
+                {"tid": task.pick_task_id, "sid": survivor.so_id,
+                 "line": survivor.so_line_id, "qty": survivor.quantity},
+            )
+
+    batches = db.execute(
+        text("""
+            DELETE FROM wave_pick_orders WHERE so_id = :sid AND batch_id = ANY(:bids)
+            RETURNING batch_id
+        """),
+        {"sid": so_id, "bids": list(removed_by_batch)},
+    ).scalars().all()
+    for batch_id in sorted(batches):
+        db.execute(
+            text("""
+                UPDATE pick_batches SET total_orders = total_orders - 1,
+                       total_items = total_items - :qty
+                 WHERE batch_id = :bid
+            """),
+            {"bid": batch_id, "qty": removed_by_batch[batch_id]},
+        )
 
 
 def _unwind_picked_or_packed(db, so_id: int, warehouse_id: int) -> None:
