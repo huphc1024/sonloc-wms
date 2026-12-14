@@ -1553,6 +1553,21 @@ def mark_sales_orders_printed(validated):
     })
 
 
+@admin_bp.route("/sales-orders/customers", methods=["GET"])
+@require_auth
+@require_admin_or_page_permission("sales-orders")
+@with_db
+def list_sales_order_customers():
+    rows = g.db.execute(text("""
+        SELECT canonical_id, customer_code, customer_name FROM customers
+         WHERE is_active IS TRUE ORDER BY customer_name, customer_code, canonical_id
+    """)).fetchall()
+    return jsonify({"customers": [
+        {"customer_id": str(row.canonical_id), "customer_code": row.customer_code,
+         "customer_name": row.customer_name} for row in rows
+    ]})
+
+
 @admin_bp.route("/sales-orders", methods=["POST"])
 @require_auth
 @require_admin_or_page_permission("sales-orders")
@@ -1565,21 +1580,36 @@ def create_sales_order(validated):
     if dup:
         return jsonify({"error": f"Duplicate so_number: {data['so_number']}"}), 400
 
-    # Validate items exist in DB
+    customer_ref = str(validated.customer_ref) if validated.customer_ref else None
+    customer = None
+    if customer_ref:
+        customer = g.db.execute(text("""
+            SELECT customer_code, customer_name FROM customers
+             WHERE canonical_id = :cid AND is_active IS TRUE
+        """), {"cid": customer_ref}).fetchone()
+        if not customer:
+            return jsonify({"error": "Customer not found"}), 400
+
     for line in data["lines"]:
-        item = g.db.execute(text("SELECT 1 FROM items WHERE item_id = :iid"), {"iid": line["item_id"]}).fetchone()
+        item = g.db.execute(text("SELECT owner_customer_id FROM items WHERE item_id = :iid"),
+                            {"iid": line["item_id"]}).fetchone()
         if not item:
             return jsonify({"error": f"Item {line['item_id']} not found"}), 400
+        if customer_ref and str(item.owner_customer_id) != customer_ref:
+            return jsonify({"error": f"Item {line['item_id']} does not belong to the selected customer"}), 400
 
     result = g.db.execute(
         text("""
-            INSERT INTO sales_orders (so_number, so_barcode, customer_name, customer_phone, customer_email, customer_address, warehouse_id, ship_method, ship_address, ship_by_date, memo, order_origin, order_date, created_by, status, external_id)
-            VALUES (:sn, :sb, :cust, :phone, :cemail, :caddr, :wid, :ship, :addr, :ship_by, :memo, :origin, NOW(), :created_by, :status, :ext_id)
+            INSERT INTO sales_orders (so_number, so_barcode, customer_ref, customer_id, customer_name, customer_phone, customer_email, customer_address, warehouse_id, ship_method, ship_address, ship_by_date, memo, order_origin, order_date, created_by, status, external_id)
+            VALUES (:sn, :sb, :customer_ref, :customer_code, :cust, :phone, :cemail, :caddr, :wid, :ship, :addr, :ship_by, :memo, :origin, NOW(), :created_by, :status, :ext_id)
             RETURNING so_id
         """),
         {
             "sn": data["so_number"], "sb": data.get("so_barcode") or data["so_number"],
-            "cust": data.get("customer_name"), "phone": data.get("customer_phone"),
+            "customer_ref": customer_ref,
+            "customer_code": customer.customer_code if customer else None,
+            "cust": data.get("customer_name") or (customer.customer_name if customer else None),
+            "phone": data.get("customer_phone"),
             "cemail": data.get("customer_email"),
             "caddr": data.get("customer_address"),
             "wid": data["warehouse_id"],

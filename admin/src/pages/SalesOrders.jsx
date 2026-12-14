@@ -18,6 +18,7 @@ function emptySoCreateForm(warehouseId) {
   return {
     so_number: '',
     warehouse_id: warehouseId || '',
+    customer_ref: '',
     customer_name: '',
     customer_phone: '',
     customer_address: '',
@@ -36,6 +37,8 @@ export default function SalesOrders() {
   // for it when a customer phones an order in.
   const [createForm, setCreateForm] = useState(null);
   const [createError, setCreateError] = useState('');
+  const [customers, setCustomers] = useState([]);
+  const [customerLoadError, setCustomerLoadError] = useState(false);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState(searchParams.get('q') || '');
   const [orders, setOrders] = useState([]);
@@ -80,6 +83,19 @@ export default function SalesOrders() {
     return () => { cancelled = true; };
   }, [searchParams]);
 
+  async function openCreate() {
+    setCreateError('');
+    setCustomerLoadError(false);
+    setCustomers([]);
+    setCreateForm(emptySoCreateForm(warehouseId));
+    const response = await api.get('/admin/sales-orders/customers');
+    if (!response?.ok) {
+      setCustomerLoadError(true);
+      return;
+    }
+    setCustomers((await response.json()).customers);
+  }
+
   async function submitCreate() {
     setCreateError('');
     if (!String(createForm.so_number || '').trim()) {
@@ -101,6 +117,7 @@ export default function SalesOrders() {
     const res = await api.post('/admin/sales-orders', {
       so_number: createForm.so_number.trim(),
       warehouse_id: Number(createForm.warehouse_id),
+      customer_ref: createForm.customer_ref || null,
       customer_name: createForm.customer_name.trim() || null,
       customer_phone: createForm.customer_phone.trim() || null,
       customer_address: address,
@@ -166,7 +183,7 @@ export default function SalesOrders() {
   return (
     <div>
       <PageHeader title={t('nav.salesOrders')}>
-        <button className="btn btn-primary" onClick={() => { setCreateError(''); setCreateForm(emptySoCreateForm(warehouseId)); }}>
+        <button className="btn btn-primary" onClick={openCreate}>
           {t('salesOrders.newOrder')}
         </button>
       </PageHeader>
@@ -240,6 +257,7 @@ export default function SalesOrders() {
           }
         >
           {createError && <div className="alert alert-error">{createError}</div>}
+          {customerLoadError && <div className="alert alert-error">{t('salesOrders.customerLoadFailed')}</div>}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div className="form-group">
               <label htmlFor="so-create-number">{t('salesOrders.number')}</label>
@@ -264,6 +282,28 @@ export default function SalesOrders() {
                 {warehouses.map((w) => (
                   <option key={w.warehouse_id || w.id} value={w.warehouse_id || w.id}>
                     {w.warehouse_code} &middot; {w.warehouse_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="so-create-owner">{t('salesOrders.customerOwner')}</label>
+              <select
+                id="so-create-owner"
+                value={createForm.customer_ref}
+                onChange={(e) => {
+                  const customer = customers.find((row) => row.customer_id === e.target.value);
+                  setCreateForm({
+                    ...createForm,
+                    customer_ref: e.target.value,
+                    customer_name: customer?.customer_name || '',
+                  });
+                }}
+              >
+                <option value="">{t('salesOrders.noCustomerOwner')}</option>
+                {customers.map((customer) => (
+                  <option key={customer.customer_id} value={customer.customer_id}>
+                    {[customer.customer_code, customer.customer_name].filter(Boolean).join(' · ')}
                   </option>
                 ))}
               </select>

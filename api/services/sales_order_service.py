@@ -32,6 +32,7 @@ is skipped.
 """
 
 import uuid
+from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -567,12 +568,8 @@ def cancel_sales_order(
     Locks the sales_orders row with FOR UPDATE so a concurrent ship /
     pick cannot transition past us mid-cancel. Per-status unwind:
 
-    - OPEN: if the SO has been allocated to an active pick batch
-      (sales_order_lines.quantity_allocated > 0), release the
-      inventory.quantity_allocated, delete pending pick_tasks +
-      pick_batch_orders; otherwise status flip only. PICKING was
-      retired in mig 060, so allocation state replaces it as the
-      "is this inside a batch?" signal.
+    - OPEN: release standing and pending-pick reservations, clear
+      line allocation, and remove the order from its pick batches.
     - PICKED / PACKED: increment inventory.quantity_on_hand at the
       default receiving bin by each line's quantity_picked, reset
       sales_order_lines.quantity_picked / quantity_packed = 0 and
@@ -636,11 +633,7 @@ def cancel_sales_order(
     warehouse_id = so.warehouse_id
 
     if pre_status == SO_OPEN:
-        # OPEN with no allocation: _unwind_allocated's SELECT returns
-        # nothing and the DELETEs are no-ops. OPEN inside an active
-        # batch (pre-mig 060 this would have been PICKING): release
-        # allocation, drop pending tasks and pick_batch_orders.
-        _unwind_allocated(db, so_id)
+        _unwind_allocated(db, so_id, warehouse_id)
     elif pre_status in (SO_PICKED, SO_PACKED):
         _unwind_picked_or_packed(db, so_id, warehouse_id)
     # WAITING_STOCK (mig 067) is BO-only and inventory-free; no
@@ -766,51 +759,76 @@ def cancel_sales_order(
     }
 
 
-def _unwind_allocated(db, so_id: int) -> None:
-    """Pre-pick state unwind: release inventory.quantity_allocated for
-    each line's pending pick_tasks, zero out
-    sales_order_lines.quantity_allocated, then delete pending
-    pick_tasks + pick_batch_orders. Safe to call on an OPEN SO with
-    no allocation: the SELECT returns nothing and the DELETEs are
-    no-ops."""
-    lines = db.execute(
+def _unwind_allocated(db, so_id: int, warehouse_id: int) -> None:
+    reservations = db.execute(
         text(
-            "SELECT so_line_id, item_id, quantity_allocated "
+            "SELECT item_id, SUM(quantity_allocated - quantity_picked) AS quantity "
             "  FROM sales_order_lines "
-            " WHERE so_id = :sid AND quantity_allocated > 0"
+            " WHERE so_id = :sid AND quantity_allocated > quantity_picked "
+            " GROUP BY item_id ORDER BY item_id"
         ),
         {"sid": so_id},
     ).fetchall()
 
-    for line in lines:
-        tasks = db.execute(
-            text(
-                "SELECT bin_id, quantity_to_pick FROM pick_tasks "
-                " WHERE so_line_id = :sol_id AND status = :task_status"
-            ),
-            {"sol_id": line.so_line_id, "task_status": TASK_PENDING},
+    for reservation in reservations:
+        params = {"iid": reservation.item_id, "wid": warehouse_id,
+                  "sid": so_id, "pending": TASK_PENDING}
+        inventory = db.execute(
+            text("""
+                SELECT inventory_id, bin_id, pallet_id, quantity_allocated
+                  FROM inventory
+                 WHERE item_id = :iid AND warehouse_id = :wid
+                   AND quantity_allocated > 0
+                 ORDER BY inventory_id FOR UPDATE
+            """), params,
         ).fetchall()
+        tasks = db.execute(
+            text("""
+                SELECT pt.bin_id, pt.pallet_id, pt.so_id,
+                       SUM(pt.quantity_to_pick) AS quantity
+                  FROM pick_tasks pt JOIN pick_batches pb USING (batch_id)
+                 WHERE pt.item_id = :iid AND pb.warehouse_id = :wid
+                   AND pt.status = :pending
+                 GROUP BY pt.bin_id, pt.pallet_id, pt.so_id
+            """), params,
+        ).fetchall()
+        own_tasks = defaultdict(int)
+        protected = defaultdict(int)
         for task in tasks:
+            quantities = own_tasks if task.so_id == so_id else protected
+            quantities[task.bin_id, task.pallet_id] += task.quantity
+
+        # Standing reservations have only item/warehouse attribution. Use
+        # the unassigned balance and keep other orders' pending picks funded.
+        standing = max(0, reservation.quantity - sum(own_tasks.values()))
+        remaining = reservation.quantity
+        for row in inventory:
+            key = (row.bin_id, row.pallet_id)
+            retained = min(row.quantity_allocated, protected[key])
+            protected[key] -= retained
+            available = row.quantity_allocated - retained
+            task_release = min(available, own_tasks[key], remaining)
+            own_tasks[key] -= task_release
+            standing_release = min(available - task_release, standing, remaining - task_release)
+            standing -= standing_release
+            release = task_release + standing_release
+            if not release:
+                continue
             db.execute(
                 text(
                     "UPDATE inventory "
-                    "   SET quantity_allocated = quantity_allocated - :qty "
-                    " WHERE item_id = :iid AND bin_id = :bid"
+                    "   SET quantity_allocated = quantity_allocated - :qty, updated_at = NOW() "
+                    " WHERE inventory_id = :iid"
                 ),
-                {
-                    "qty": task.quantity_to_pick,
-                    "iid": line.item_id,
-                    "bid": task.bin_id,
-                },
+                {"qty": release, "iid": row.inventory_id},
             )
-        db.execute(
-            text(
-                "UPDATE sales_order_lines SET quantity_allocated = 0 "
-                " WHERE so_line_id = :sol_id"
-            ),
-            {"sol_id": line.so_line_id},
-        )
+            remaining -= release
 
+    db.execute(
+        text("UPDATE sales_order_lines SET quantity_allocated = 0 "
+             "WHERE so_id = :sid AND quantity_allocated > 0"),
+        {"sid": so_id},
+    )
     db.execute(
         text("DELETE FROM pick_tasks WHERE so_id = :sid"),
         {"sid": so_id},

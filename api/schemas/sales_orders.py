@@ -1,6 +1,7 @@
 """Sales order request schemas."""
 
 from typing import List, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -78,6 +79,7 @@ class CreateSalesOrderRequest(BaseModel):
     warehouse_id: int = Field(..., gt=0)
     lines: List[SOLineEntry] = Field(..., min_length=1)
     so_barcode: Optional[str] = Field(None, max_length=128)
+    customer_ref: Optional[UUID] = None
     customer_name: Optional[str] = Field(None, max_length=256)
     customer_phone: Optional[str] = Field(None, max_length=64)
     customer_email: Optional[str] = Field(None, max_length=255)

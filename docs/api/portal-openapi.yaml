@@ -21,7 +21,7 @@ tags:
   - name: inventory
     description: The caller's own on-hand stock and expected inbound.
   - name: orders
-    description: The caller's own outbound orders, including submission.
+    description: The caller's own outbound orders.
   - name: invoices
     description: The caller's own issued invoices.
 
@@ -196,39 +196,6 @@ components:
               quantity_picked: { type: integer, nullable: true }
               quantity_shipped: { type: integer, nullable: true }
               status: { type: string, nullable: true }
-
-    OutboundRequest:
-      type: object
-      description: >
-        What the customer may say. Everything trust-sensitive is set by
-        the server: the owning customer comes from the session, the
-        status is OPEN, the SO number is generated, and order_origin is
-        'customer-portal'. priority and status are deliberately absent
-        so a customer cannot jump the operator's pick queue.
-      required: [lines]
-      properties:
-        lines:
-          type: array
-          minItems: 1
-          maxItems: 500
-          items:
-            type: object
-            required: [sku, quantity]
-            properties:
-              sku: { type: string, maxLength: 50 }
-              quantity: { type: integer, minimum: 1, maximum: 1000000 }
-        warehouse_code:
-          type: string
-          maxLength: 20
-          description: >
-            Optional when the caller holds stock in exactly one
-            warehouse; required (400, with the valid codes in `choices`)
-            when it holds stock in several.
-        reference: { type: string, maxLength: 64 }
-        ship_to_name: { type: string, maxLength: 200 }
-        ship_address: { type: string, maxLength: 500 }
-        ship_method: { type: string, maxLength: 50 }
-        memo: { type: string, maxLength: 500 }
 
     InvoiceRow:
       type: object
@@ -419,48 +386,14 @@ paths:
         "403": { $ref: "#/components/responses/FeatureDenied" }
     post:
       tags: [orders]
-      summary: Submit an outbound request.
+      summary: Order creation through the Portal is forbidden.
+      deprecated: true
       security:
         - PortalSession: []
           PortalCsrf: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/OutboundRequest" }
       responses:
-        "201":
-          description: >
-            Order created at status OPEN in the operator's normal queue,
-            attributed to the authenticated caller.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  so_number: { type: string }
-                  status: { type: string }
-                  line_count: { type: integer }
-        "400":
-          description: >
-            Unknown sku (one not owned by the caller reads the same as
-            one that does not exist), duplicate sku, non-positive
-            quantity, or warehouse_code required -- the last carries the
-            valid codes in `choices`.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error: { type: string }
-                  sku: { type: string }
-                  choices:
-                    type: array
-                    items: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/FeatureDenied" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: The caller holds no stock to ship from. }
+        "403": { description: Portal orders are read-only. }
 
   /api/portal/orders/{so_number}:
     get:

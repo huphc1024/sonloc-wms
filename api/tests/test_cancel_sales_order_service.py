@@ -110,10 +110,7 @@ def _set_inv(item_id, bin_id, *, qty_on_hand, qty_allocated=0, warehouse_id=1):
     cur.execute(
         "INSERT INTO inventory (item_id, bin_id, warehouse_id, "
         "quantity_on_hand, quantity_allocated) "
-        "VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT (item_id, bin_id, lot_number) DO UPDATE "
-        "SET quantity_on_hand = EXCLUDED.quantity_on_hand, "
-        "    quantity_allocated = EXCLUDED.quantity_allocated",
+        "VALUES (%s, %s, %s, %s, %s)",
         (item_id, bin_id, warehouse_id, qty_on_hand, qty_allocated),
     )
     cur.close()
@@ -165,6 +162,52 @@ def _insert_pick_task(so_id, sol_id, item_id, bin_id, *, qty=2,
 
 
 class TestOpenStatus:
+    def test_admin_cancel_releases_only_the_target_standing_reservation(self, client, auth_headers):
+        item_id = _insert_item()
+        other_order = _insert_so("OPEN")
+        other_line = _insert_so_line(other_order, item_id, qty_allocated=2)
+        other_task, _ = _insert_pick_task(other_order, other_line, item_id, bin_id=3)
+        other_standing = _insert_so("OPEN")
+        _insert_so_line(other_standing, item_id, qty_ordered=3, qty_allocated=3)
+        cur = get_raw_connection().cursor()
+        cur.execute(
+            "INSERT INTO inventory (item_id, bin_id, warehouse_id, lot_number, "
+            "quantity_on_hand, quantity_allocated) VALUES "
+            "(%s, 3, 1, 'OTHER-LOT', 2, 2), (%s, 4, 1, 'CANCEL-LOT', 10, 3)",
+            (item_id, item_id),
+        )
+
+        created = client.post("/api/admin/sales-orders", headers=auth_headers, json={
+            "so_number": "TP025-CANCEL-STANDING",
+            "warehouse_id": 1,
+            "lines": [{"item_id": item_id, "quantity_ordered": 1}],
+        })
+        assert created.status_code == 200, created.get_json()
+        so_id = created.get_json()["sales_order"]["so_id"]
+        assert _get_inv(item_id, 4) == (10, 4)
+        cur.execute("SELECT 1 FROM pick_tasks WHERE so_id = %s", (so_id,))
+        assert cur.fetchone() is None
+
+        url = f"/api/admin/sales-orders/{so_id}/cancel"
+        cancelled = client.post(url, headers=auth_headers)
+        assert cancelled.status_code == 200
+        assert cancelled.get_json()["audit_log_id"] is not None
+        repeated = client.post(url, headers=auth_headers)
+        assert repeated.status_code == 200
+        assert repeated.get_json()["audit_log_id"] is None
+        assert _get_inv(item_id, 4) == (10, 3)
+        assert _get_inv(item_id, 3) == (2, 2)
+        cur.execute(
+            "SELECT so.status, sol.quantity_allocated FROM sales_orders so "
+            "JOIN sales_order_lines sol USING (so_id) WHERE so.so_id IN (%s, %s, %s) "
+            "ORDER BY so.so_id",
+            (other_order, other_standing, so_id),
+        )
+        assert cur.fetchall() == [("OPEN", 2), ("OPEN", 3), ("CANCELLED", 0)]
+        cur.execute("SELECT status FROM pick_tasks WHERE pick_task_id = %s", (other_task,))
+        assert cur.fetchone() == ("PENDING",)
+        cur.close()
+
     def test_open_so_status_flips_only(self, _db_transaction):
         from services.sales_order_service import cancel_sales_order
         db = _db_transaction

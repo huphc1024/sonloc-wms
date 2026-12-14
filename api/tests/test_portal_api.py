@@ -266,184 +266,75 @@ def test_other_customers_order_is_404_not_403(client, world):
     assert theirs.get_json() == nonexistent.get_json()
 
 
-def test_submit_order_sets_server_controlled_fields(client, world):
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 3}]},
+def test_portal_cookie_with_valid_csrf_cannot_create_orders(client, world):
+    client.post(
+        "/api/portal/auth/login",
+        json={"username": "alpha-user", "password": "portal-pw-1"},
     )
-    assert r.status_code == 201, r.get_json()
-    so_number = r.get_json()["so_number"]
-    assert so_number.startswith("PORTAL-PORTAL-A-")
+    csrf = client.get_cookie("sentry_portal_csrf").value
+    assert client.get("/api/portal/orders").status_code == 200
 
-    row = get_raw_connection().cursor()
-    row.execute(
-        "SELECT customer_ref, status, order_origin, source_system, created_by, "
-        "       warehouse_id "
-        "FROM sales_orders WHERE so_number = %s",
-        (so_number,),
-    )
-    customer_ref, status, origin, source_system, created_by, wid = row.fetchone()
-    assert str(customer_ref) == world.a_id
-    assert status == "OPEN"
-    assert origin == "customer-portal"
-    # FK-gated against the operator-managed allowlist; a portal order has
-    # no source ERP, so it must stay NULL.
-    assert source_system is None
-    assert created_by == "portal:alpha-user"
-    assert wid == WAREHOUSE_ID
-
-
-def test_submit_order_rejects_another_customers_sku(client, world):
-    r = client.post(
+    world.cur.execute("SELECT COUNT(*) FROM sales_orders")
+    before = world.cur.fetchone()
+    response = client.post(
         "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "BRAVO-SKU-1", "quantity": 1}]},
+        headers={"X-CSRF-Token": csrf},
+        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}]},
     )
-    assert r.status_code == 400
-    assert r.get_json()["sku"] == "BRAVO-SKU-1"
+    assert response.status_code == 403
+    assert response.get_json()["error"] == "Portal orders are read-only"
+    world.cur.execute("SELECT COUNT(*) FROM sales_orders")
+    assert world.cur.fetchone() == before
 
-    # And reports it identically to a SKU that does not exist at all.
-    absent = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "NO-SUCH-SKU", "quantity": 1}]},
+
+def test_admin_order_is_visible_only_to_selected_owner(client, auth_headers, world):
+    body = {
+        "so_number": "TP025-OWNED",
+        "warehouse_id": WAREHOUSE_ID,
+        "customer_ref": world.a_id,
+        "lines": [{"item_id": world.a_item, "quantity_ordered": 1}],
+    }
+    portal_write = client.post("/api/admin/sales-orders", headers=world.a_auth, json=body)
+    assert portal_write.status_code in (401, 403)
+
+    created = client.post("/api/admin/sales-orders", headers=auth_headers, json=body)
+    assert created.status_code == 200, created.get_json()
+    world.cur.execute(
+        "SELECT customer_ref, customer_id FROM sales_orders WHERE so_number = %s",
+        (body["so_number"],),
     )
-    assert absent.status_code == 400
-    assert absent.get_json()["error"] == r.get_json()["error"]
+    ref, code = world.cur.fetchone()
+    assert str(ref) == world.a_id
+    assert code == "PORTAL-A"
+
+    path = f"/api/portal/orders/{body['so_number']}"
+    assert client.get(path, headers=world.a_auth).status_code == 200
+    assert client.get(path, headers=world.b_auth).status_code == 404
+    for headers, visible in ((world.a_auth, True), (world.b_auth, False)):
+        listed = client.get("/api/portal/orders", headers=headers)
+        assert listed.status_code == 200
+        numbers = {row["so_number"] for row in listed.get_json()["orders"]}
+        assert (body["so_number"] in numbers) == visible
 
 
-def test_submit_order_rejects_a_body_supplied_customer(client, world):
-    """A body naming its own customer / priority / status is rejected
-    outright, not silently ignored: validate_body applies extra="forbid"
-    (V-017), so an unknown top-level key is a 400. That is the stronger
-    behaviour -- a client trying to escalate gets told it failed instead
-    of getting a 201 and believing the field took effect."""
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
+def test_admin_cannot_link_an_order_to_the_wrong_stock_owner(client, auth_headers, world):
+    options = client.get("/api/admin/sales-orders/customers", headers=auth_headers)
+    assert options.status_code == 200
+    assert world.b_id in {row["customer_id"] for row in options.get_json()["customers"]}
+
+    response = client.post(
+        "/api/admin/sales-orders",
+        headers=auth_headers,
         json={
-            "lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}],
+            "so_number": "TP025-WRONG-OWNER",
+            "warehouse_id": WAREHOUSE_ID,
             "customer_ref": world.b_id,
-            "customer_id": "PORTAL-B",
-            "priority": 999,
-            "status": "SHIPPED",
+            "lines": [{"item_id": world.a_item, "quantity_ordered": 1}],
         },
     )
-    assert r.status_code == 400, r.get_json()
-    rejected = {d["loc"][0] for d in r.get_json()["details"]}
-    assert {"customer_ref", "customer_id", "priority", "status"} <= rejected
-
-
-def test_submit_order_attributes_to_the_caller_not_the_body(client, world):
-    """The accepted shape carries no customer field at all, so
-    customer_ref can only come from the authenticated session."""
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}]},
-    )
-    assert r.status_code == 201, r.get_json()
-    cur = get_raw_connection().cursor()
-    cur.execute(
-        "SELECT customer_ref, status, priority FROM sales_orders WHERE so_number = %s",
-        (r.get_json()["so_number"],),
-    )
-    customer_ref, status, priority = cur.fetchone()
-    assert str(customer_ref) == world.a_id
-    assert status == "OPEN"
-    assert priority == 0
-
-
-def test_submit_order_requires_warehouse_when_stock_spans_several(client, world):
-    """Rather than guessing which site to ship from."""
-    cur = get_raw_connection().cursor()
-    cur.execute(
-        "INSERT INTO warehouses (warehouse_code, warehouse_name) "
-        "VALUES ('PWH-2', 'Portal WH 2') RETURNING warehouse_id"
-    )
-    wh2 = cur.fetchone()[0]
-    cur.execute(
-        "INSERT INTO zones (warehouse_id, zone_code, zone_name, zone_type) "
-        "VALUES (%s, 'PZ', 'Portal Zone', 'STORAGE') RETURNING zone_id",
-        (wh2,),
-    )
-    zone_id = cur.fetchone()[0]
-    cur.execute(
-        "INSERT INTO bins (warehouse_id, zone_id, bin_code, bin_barcode, bin_type, "
-        "external_id) "
-        "VALUES (%s, %s, 'PB-1', 'PB-1', 'Pickable', gen_random_uuid()) RETURNING bin_id",
-        (wh2, zone_id),
-    )
-    bin2 = cur.fetchone()[0]
-    world.stock(world.a_item, 5, bin_id=bin2, warehouse_id=wh2)
-
-    ambiguous = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}]},
-    )
-    assert ambiguous.status_code == 400
-    assert "PWH-2" in ambiguous.get_json()["choices"]
-
-    chosen = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}],
-              "warehouse_code": "PWH-2"},
-    )
-    assert chosen.status_code == 201, chosen.get_json()
-
-
-def test_submit_order_rejects_a_warehouse_the_caller_has_no_stock_in(client, world):
-    cur = get_raw_connection().cursor()
-    cur.execute(
-        "INSERT INTO warehouses (warehouse_code, warehouse_name) "
-        "VALUES ('PWH-EMPTY', 'Empty') RETURNING warehouse_id"
-    )
-    cur.fetchone()
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}],
-              "warehouse_code": "PWH-EMPTY"},
-    )
-    assert r.status_code == 404
-
-
-def test_submit_order_rejects_duplicate_skus(client, world):
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [
-            {"sku": "ALPHA-SKU-1", "quantity": 1},
-            {"sku": "alpha-sku-1", "quantity": 2},
-        ]},
-    )
-    assert r.status_code == 400
-
-
-def test_submit_order_rejects_non_positive_quantity(client, world):
-    r = client.post(
-        "/api/portal/orders",
-        headers=world.a_auth,
-        json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 0}]},
-    )
-    assert r.status_code == 400
-
-
-def test_concurrent_submissions_get_distinct_so_numbers(client, world):
-    """so_number comes off a sequence; MAX(...)+1 would collide."""
-    numbers = set()
-    for _ in range(3):
-        r = client.post(
-            "/api/portal/orders",
-            headers=world.a_auth,
-            json={"lines": [{"sku": "ALPHA-SKU-1", "quantity": 1}]},
-        )
-        assert r.status_code == 201, r.get_json()
-        numbers.add(r.get_json()["so_number"])
-    assert len(numbers) == 3
+    assert response.status_code == 400
+    world.cur.execute("SELECT 1 FROM sales_orders WHERE so_number = 'TP025-WRONG-OWNER'")
+    assert world.cur.fetchone() is None
 
 
 # ------------------------------------------------------------------

@@ -9,7 +9,6 @@ import Dashboard from './pages/Dashboard.jsx';
 import Inventory from './pages/Inventory.jsx';
 import Orders from './pages/Orders.jsx';
 import OrderDetail from './pages/OrderDetail.jsx';
-import NewOrder from './pages/NewOrder.jsx';
 import Inbound from './pages/Inbound.jsx';
 import Invoices from './pages/Invoices.jsx';
 import InvoiceDetail from './pages/InvoiceDetail.jsx';
@@ -81,14 +80,6 @@ export default function App() {
           element={(
             <FeatureRoute feature="orders">
               <ErrorBoundary fallbackMessage={t('chrome.load.orders')}><Orders /></ErrorBoundary>
-            </FeatureRoute>
-          )}
-        />
-        <Route
-          path="/orders/new"
-          element={(
-            <FeatureRoute feature="orders">
-              <ErrorBoundary fallbackMessage={t('chrome.load.newOrder')}><NewOrder /></ErrorBoundary>
             </FeatureRoute>
           )}
         />

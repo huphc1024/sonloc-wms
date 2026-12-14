@@ -121,7 +121,6 @@ export default function Dashboard() {
                 </li>
               ))}
             </ul>
-            <Link className="btn btn-sm" to="/orders/new">{t('dashboard.newOrder')}</Link>
           </section>
         )}
 
