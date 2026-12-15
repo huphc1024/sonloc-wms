@@ -163,9 +163,21 @@ docker compose -p wms-alpha -f docker-compose.pilot.yml up -d --build
 
 Script cấp mới đặt `WMS_SERVICE_PLAN=warehouse` và `WMS_ACTIVE_WAREHOUSE_LIMIT=1`. Với pilot đã tạo trước đó, quản trị viên TP Flow thêm hai dòng này vào cấu hình runtime riêng và khởi động lại API. Gói Kho giữ các API nghiệp vụ kho và portal. API tích hợp Dockd, POS, inbound, event polling và snapshot trả mã `feature_not_in_plan`.
 
-Hạn mức tính theo số kho đang hoạt động. API trả `warehouse_limit_reached` khi tạo hoặc kích hoạt lại một kho vượt hạn mức. Để cấp thêm kho, cập nhật hạn mức trong cấu hình rồi khởi động lại toàn bộ tiến trình API của doanh nghiệp. Hạn mức giảm áp dụng cho các lần tạo và kích hoạt sau đó. Nếu số kho hiện tại vượt hạn mức mới, quản trị viên nghiệp vụ cần xử lý các kho đang hoạt động trước khi cấp thêm kho.
+Hạn mức tính theo số kho đang hoạt động. API trả `warehouse_limit_reached` khi tạo hoặc kích hoạt lại một kho vượt hạn mức. Với cấu hình tĩnh, để cấp thêm kho, cập nhật hạn mức rồi khởi động lại toàn bộ tiến trình API của doanh nghiệp. Hạn mức giảm áp dụng cho các lần tạo và kích hoạt sau đó. Nếu số kho hiện tại vượt hạn mức mới, quản trị viên nghiệp vụ cần xử lý các kho đang hoạt động trước khi cấp thêm kho.
 
-Các môi trường WMS hiện hành có thể tiếp tục dùng cấu hình hiện tại. Trang quản trị thuê bao bên dưới lưu ngày gia hạn, trạng thái thanh toán và lịch sử thay đổi.
+### Đồng bộ gói cho pilot chạy cục bộ
+
+1. Trong **Quản trị dịch vụ → Thuê bao**, gán **WMS Kho** cho đúng mã doanh nghiệp rồi lưu.
+2. Với cấu hình được cấp trước khi có đồng bộ, thêm `WMS_PILOT_TENANT=alpha` vào cấu hình riêng của tenant Alpha. Mã phải khớp cơ sở dữ liệu `wms_pilot_alpha`. Script cấp mới đã ghi mã tenant.
+3. Chạy kiểm tra trước khi khởi động. Nếu kết quả đúng tenant, mã gói và hạn mức, khởi động lại tiến trình pilot với cùng lệnh và bỏ `--check-plan`.
+
+~~~powershell
+& .\api\.venv\Scripts\python.exe scripts/start-wms-pilot.py D:/wms-pilots/alpha/.env --subscriptions-db D:/wms-operator/subscriptions.sqlite3 --check-plan
+~~~
+
+Trình khởi động đọc SQLite vận hành ở chế độ chỉ đọc, lấy đúng bản ghi thuê bao và áp gói cùng hạn mức mặc định từ danh mục. Với WMS Kho, hạn mức được đồng bộ là 1 kho hoạt động và năm nhóm API tích hợp bị chặn như mô tả trên. Khi chọn đồng bộ, giá trị hạn mức tĩnh trong cấu hình được thay bằng hạn mức của gói. Tiến trình API chỉ nhận cấu hình quyền của tenant. Nếu tệp SQLite không đọc được, mã tenant lệch, hoặc thuê bao chưa có gói hợp lệ, trình khởi động báo lỗi và dừng trước khi mở API. Bản sửa gói tiếp theo có hiệu lực sau khi khởi động lại.
+
+Môi trường khởi động theo cấu hình tĩnh, gồm Compose pilot, tiếp tục dùng `WMS_SERVICE_PLAN` và `WMS_ACTIVE_WAREHOUSE_LIMIT` trong tệp runtime riêng.
 
 ### Quản trị thuê bao trong Admin WMS
 

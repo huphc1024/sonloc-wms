@@ -86,6 +86,7 @@ def main():
                             "SENTRY_TOKEN_PEPPER": secrets.token_hex(32),
                             "SENTRY_ENCRYPTION_KEY": secrets.token_urlsafe(32) + "=",
                             "DISPATCHER_ENABLED": "false",
+                            "WMS_PILOT_TENANT": args.tenant,
                             "WMS_SERVICE_PLAN": "warehouse",
                             "WMS_ACTIVE_WAREHOUSE_LIMIT": "1",
                             "CELERY_BROKER_URL": "",
