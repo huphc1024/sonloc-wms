@@ -25,7 +25,7 @@ TP-014 / TP-018 · Bản dự thảo để đội vận hành và chủ nghiệp
 | --- | --- |
 | TP-010 / M06 | Kiểm tra Chrome/TLS, đăng nhập, cookie và cách ly phiên trên hostname triển khai. |
 | TP-010 / M20 | Webhook đầu cuối với đích HTTPS được hệ thống chấp nhận và Redis/pubsub riêng cho hai tenant. Đối chiếu chữ ký, retry và hiệu ứng theo `event_id`. |
-| TP-010 / M22 | Đã triển khai giải phóng hàng cách ly và xác nhận nhận đủ tại kho đích. Còn nghiệm thu M22 trên build pilot. |
+| TP-010 / M22 | PASS trên Alpha/Beta tổng hợp, build `331b589`. Hai nhánh giải phóng hàng cách ly và xác nhận nhận đủ tại kho đích đã được đối soát. |
 | TP-011 | Xác nhận gói WMS Kho và hạn mức đang áp trên môi trường đích. Nếu triển khai bằng Compose, dựng container thật và chạy `--verify-plan`. |
 | TP-022 | Xác nhận baseline cho DB mới hoặc kết quả nâng cấp trên bản sao đại diện của DB hiện hữu. Bổ sung kết quả PostgreSQL 16 nếu dùng phiên bản đó. |
 | TP-014 / TP-018 | Ký đối soát dữ liệu, QA, vận hành và quyết định GO/NO-GO. Xác nhận backup/restore và RPO/RTO theo [runbook TP-009](tp-flow-pilot-backup-restore.md). |
@@ -38,4 +38,18 @@ Nếu một ca được đề xuất **Không áp dụng**, ghi lý do, phạm v
 - **Hàng cách ly.** Quản lý kho được quyền giải phóng hàng cách ly tại kho mình quản lý. QA phải xác nhận người có quyền giải phóng được, tài khoản thiếu quyền hoặc quản lý kho khác bị từ chối, và hàng còn cách ly chưa được tính vào tồn có thể cấp phát. Đối chiếu tồn trước/sau cùng nhật ký người thao tác, thời điểm, SKU, số lượng, lý do và vị trí đích.
 - **Nhận điều chuyển.** Kho đích phải xác nhận đã nhận hàng bằng thao tác riêng. Duyệt ở kho nguồn và chuyển vào Staging là các bước trước xác nhận nhận hàng. Lệnh chỉ hoàn tất khi có xác nhận của người được cấp quyền tại kho đích. QA phải đối chiếu biên nhận, tồn nguồn/đích, ca tài khoản chỉ có quyền ở kho nguồn và lần gửi lại xác nhận để bảo đảm tồn chỉ được ghi nhận một lần.
 - **Cần đặc tả thêm.** Người chịu trách nhiệm phân loại hàng hoàn và quy tắc nhận từng phần, xử lý thiếu/thừa/hỏng vẫn cần chốt trước khi triển khai các tình huống đó.
-- **Trạng thái.** Đã triển khai giải phóng hàng cách ly và xác nhận nhận đủ tại kho đích. Khi cấu hình pilot, tạo ô loại Cách ly, gán trang Tồn kho và quyền Giải phóng hàng cách ly cho quản lý có kho được phân công. Quản lý thao tác từ màn Tồn kho, chọn ô lấy hàng đích cùng kho và ghi lý do. Luồng này áp dụng cho tồn ngoài pallet. Còn nghiệm thu hai tenant trên build pilot.
+- **Trạng thái.** Đã triển khai giải phóng hàng cách ly và xác nhận nhận đủ tại kho đích. Khi cấu hình pilot, tạo ô loại Cách ly, gán trang Tồn kho và quyền Giải phóng hàng cách ly cho quản lý có kho được phân công. Quản lý thao tác từ màn Tồn kho, chọn ô lấy hàng đích cùng kho và ghi lý do. Luồng này áp dụng cho tồn ngoài pallet.
+
+### Nghiệm thu M22 ngày 15/12/2026
+
+Build `331b589` đạt trên Alpha và Beta với dữ liệu tổng hợp, hai runtime và hai PostgreSQL 18.4 riêng. Chrome thao tác với API thật qua loopback. Mỗi tenant dùng hạn mức 2 kho trong lượt này để có kho nguồn và kho đích.
+
+| Kiểm tra | Alpha | Beta |
+| --- | --- | --- |
+| Tồn bán được sau nhận hoàn | 13 → 15 EA | 24 → 27 EA |
+| Giải phóng cách ly 1 EA | Cách ly 2 → 1 EA, tồn bán được 15 → 16 EA | Cách ly 3 → 2 EA, tồn bán được 27 → 28 EA |
+| Điều chuyển 3 EA trên nhánh fixture riêng | Nguồn 13 → 10 EA, Staging đích 0 → 3 EA | Nguồn 24 → 21 EA, Staging đích 0 → 3 EA |
+
+Mỗi lần giải phóng ghi đúng một nhật ký. Tài khoản thiếu quyền hoặc ngoài phạm vi kho bị từ chối. Lệnh điều chuyển chờ ở `APPROVED` sau duyệt và chuyển `CLOSED` khi tài khoản kho đích xác nhận. Gửi lại giữ nguyên tồn và số nhật ký. API từ chối phiên tenant kia ở cả hai hướng và số liệu tenant đối chứng giữ nguyên qua từng giao dịch.
+
+Với tài khoản chỉ có trang Phiếu chuyển kho, chi tiết phiếu hiển thị ID kho khi trang Kho chưa được cấp quyền. Hai tài khoản kho đích vẫn xác nhận nhận đủ thành công.
