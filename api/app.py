@@ -158,15 +158,31 @@ def create_app():
     plan = SERVICE_PLANS.get(plan_code)
     if plan_code and plan is None:
         raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
-    if os.getenv("WMS_PILOT_MANAGED") == "1":
+    managed_pilot = os.getenv("WMS_PILOT_MANAGED") == "1"
+    pilot_tenant = os.getenv("WMS_PILOT_TENANT", "") if managed_pilot else None
+    if managed_pilot:
         try:
-            validate_pilot_tenant(os.getenv("WMS_PILOT_TENANT", ""), database_url)
+            validate_pilot_tenant(pilot_tenant, database_url)
         except ValueError as error:
             raise RuntimeError(str(error)) from None
         if subscriptions_path or any(value.strip() for value in subscription_operators):
             raise RuntimeError("Managed tenant API cannot also run the shared SaaS operator console.")
         if plan is None:
             raise RuntimeError("Managed tenant API requires a supported service plan.")
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+        from models.database import engine
+
+        try:
+            with engine.connect() as connection:
+                active_database = connection.scalar(text("SELECT current_database()"))
+        except SQLAlchemyError:
+            raise RuntimeError("Could not verify the managed tenant database.") from None
+        if active_database != f"wms_pilot_{pilot_tenant}":
+            raise RuntimeError("Connected database does not match WMS_PILOT_TENANT.")
+
+    app.config.update(WMS_PILOT_TENANT=pilot_tenant, WMS_PILOT_MANAGED=managed_pilot,
+                      WMS_SERVICE_PLAN=plan.code if plan else None)
 
     app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()
     if subscriptions_path:
@@ -603,6 +619,12 @@ def create_app():
                     "PROXY_FIX_ACTIVE", False
                 ),
                 "version": _code_version,
+                "service_plan": {
+                    "tenant": app.config["WMS_PILOT_TENANT"],
+                    "managed": app.config["WMS_PILOT_MANAGED"],
+                    "code": app.config["WMS_SERVICE_PLAN"],
+                    "active_warehouse_limit": app.config.get("WMS_ACTIVE_WAREHOUSE_LIMIT"),
+                },
             }
         )
 

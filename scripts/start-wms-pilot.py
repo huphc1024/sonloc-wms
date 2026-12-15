@@ -43,7 +43,7 @@ def resolve_subscription(config, subscriptions_db):
 def compose_target(config_path, tenant):
     command = ["docker", "compose", "-p", f"wms-{tenant}", "-f", str(ROOT / "docker-compose.pilot.yml")]
     env = {key: value for key, value in os.environ.items()
-           if key.upper() not in {"COMPOSE_ENV_FILES", "COMPOSE_REMOVE_ORPHANS"}}
+           if key.upper() not in {"COMPOSE_ENV_FILES", "COMPOSE_REMOVE_ORPHANS", "WMS_PILOT_VERIFY_TOKEN"}}
     env.update(COMPOSE_DISABLE_ENV_FILE="1", PILOT_ENV_FILE=str(config_path.resolve()))
     return command, env
 
@@ -58,28 +58,47 @@ def start_compose(config_path, tenant, entitlements):
 
 
 def verify_compose_plan(config_path, tenant, entitlements):
+    token = os.getenv("WMS_PILOT_VERIFY_TOKEN", "").strip()
+    if not token:
+        raise ValueError("Set WMS_PILOT_VERIFY_TOKEN to a current tenant Admin token.")
     command, env = compose_target(config_path, tenant)
-    probe = (
-        "import json, os, sys; from urllib.request import urlopen; "
-        "urlopen('http://127.0.0.1:5000/api/health', timeout=3).close(); "
-        "print(json.dumps({key: os.environ.get(key) for key in sys.argv[1:]}))"
-    )
+    expected = {
+        "tenant": tenant,
+        "managed": True,
+        "code": entitlements["WMS_SERVICE_PLAN"],
+        "active_warehouse_limit": int(entitlements["WMS_ACTIVE_WAREHOUSE_LIMIT"]),
+    }
+    probe = """import http.client
+import json
+import sys
+
+headers = {"Authorization": "Bearer " + sys.stdin.read().strip()}
+connection = http.client.HTTPConnection("127.0.0.1", 5000, timeout=3)
+try:
+    connection.request("GET", "/api/admin/system-info", headers=headers)
+    response = connection.getresponse()
+    if response.status != 200:
+        sys.exit(1)
+    print(json.dumps(json.load(response).get("service_plan")))
+finally:
+    connection.close()
+"""
     try:
         result = subprocess.run(
-            [*command, "exec", "-T", "api", "python", "-c", probe, *entitlements],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=20, check=False,
+            [*command, "exec", "-T", "api", "python", "-c", probe],
+            cwd=ROOT, env=env, input=token, capture_output=True, text=True, timeout=20, check=False,
         )
     except subprocess.TimeoutExpired:
         raise ValueError("Timed out checking the Compose tenant API.") from None
     if result.returncode:
-        raise ValueError("Cannot verify the Compose tenant API. Check that the API is running and healthy.")
+        raise ValueError("Cannot verify the Compose tenant API. Check API availability and the tenant Admin token.")
     try:
         active = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Compose tenant API returned an invalid plan report.") from None
-    if not isinstance(active, dict) or set(active) != set(entitlements):
+    if not isinstance(active, dict) or not expected.keys() <= active.keys():
         raise ValueError("Compose tenant API returned an invalid plan report.")
-    differences = [key for key, value in entitlements.items() if active[key] != value]
+    differences = [key for key, value in expected.items() if active[key] != value]
     if differences:
         raise ValueError(
             "Running Compose API differs from the assigned plan ("

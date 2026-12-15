@@ -157,18 +157,18 @@ def test_compose_unassigned_and_preview_never_call_docker(tmp_path, registered, 
 
 @pytest.mark.parametrize(("observed", "returncode", "message"), [
     ("expected", 0, "matches the assigned plan"),
-    ("drift", 0, "WMS_ACTIVE_WAREHOUSE_LIMIT"),
+    ("drift", 0, "active_warehouse_limit"),
     ("invalid", 0, "invalid plan report"),
-    ("unavailable", 1, "running and healthy"),
+    ("unavailable", 1, "tenant Admin token"),
 ])
 def test_compose_verification_is_read_only(tmp_path, registered, monkeypatch, capsys,
                                          observed, returncode, message):
     env_file = configuration(tmp_path)
     launch(monkeypatch, env_file, "--subscriptions-db", registered, "--compose", "--verify-plan")
-    expected = {"WMS_PILOT_TENANT": "alpha", "WMS_PILOT_MANAGED": "1",
-                "WMS_SERVICE_PLAN": "warehouse", "WMS_ACTIVE_WAREHOUSE_LIMIT": "1"}
+    monkeypatch.setenv("WMS_PILOT_VERIFY_TOKEN", "fixture-admin-token")
+    expected = {"tenant": "alpha", "managed": True, "code": "warehouse", "active_warehouse_limit": 1}
     responses = {"expected": json.dumps(expected),
-                 "drift": json.dumps({**expected, "WMS_ACTIVE_WAREHOUSE_LIMIT": "9"}),
+                 "drift": json.dumps({**expected, "active_warehouse_limit": 9}),
                  "invalid": "{}",
                  "unavailable": ""}
 
@@ -176,10 +176,12 @@ def test_compose_verification_is_read_only(tmp_path, registered, monkeypatch, ca
         assert command == [
             "docker", "compose", "-p", "wms-alpha", "-f",
             str(SCRIPT.parents[1] / "docker-compose.pilot.yml"),
-            "exec", "-T", "api", "python", "-c", command[11], *expected,
+            "exec", "-T", "api", "python", "-c", command[11],
         ]
-        assert "/api/health" in command[11]
-        assert "input" not in kwargs and kwargs["timeout"] == 20
+        assert "/api/admin/system-info" in command[11]
+        assert "fixture-admin-token" not in command
+        assert "WMS_PILOT_VERIFY_TOKEN" not in kwargs["env"]
+        assert kwargs["input"] == "fixture-admin-token" and kwargs["timeout"] == 20
         assert kwargs["env"]["PILOT_ENV_FILE"] == str(env_file.resolve())
         return SimpleNamespace(stdout=responses[observed], returncode=returncode)
 
@@ -192,3 +194,15 @@ def test_compose_verification_is_read_only(tmp_path, registered, monkeypatch, ca
             launcher.main()
         assert error.value.code == 2
         assert message in capsys.readouterr().err
+
+
+def test_compose_verification_requires_token_before_calling_docker(tmp_path, registered, monkeypatch, capsys):
+    monkeypatch.delenv("WMS_PILOT_VERIFY_TOKEN", raising=False)
+    launch(monkeypatch, configuration(tmp_path), "--subscriptions-db", registered, "--compose", "--verify-plan")
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("Docker called without a token")
+    monkeypatch.setattr(launcher.subprocess, "run", unexpected_call)
+    with pytest.raises(SystemExit) as error:
+        launcher.main()
+    assert error.value.code == 2
+    assert "WMS_PILOT_VERIFY_TOKEN" in capsys.readouterr().err

@@ -191,7 +191,7 @@ $env:PILOT_PORTAL_PORT = '5711'
 
 Lệnh dùng project `wms-alpha` theo mã tenant, áp gói qua cấu hình Compose trên máy vận hành và chờ API báo healthy. Container chỉ nhận mã tenant, mã gói và hạn mức từ lớp cấu hình bổ sung. SQLite thuê bao nằm trên máy vận hành. Nếu không đọc được gói, lệnh dừng trước khi gọi Docker và container đang chạy tiếp tục dùng cấu hình đã áp. Sau khi gán hoặc đổi gói, chạy lại lệnh để cập nhật container. Lệnh `docker compose restart` chỉ dùng lại cấu hình của container hiện tại.
 
-Để đối chiếu gói đã gán với cấu hình của API đang chạy, dùng cùng lệnh Compose và thêm `--verify-plan`. Lệnh kiểm tra healthcheck và so sánh mã tenant, chế độ quản lý, mã gói, hạn mức. Nếu sai lệch, lệnh trả lỗi và chỉ rõ trường cần đồng bộ. Việc đối chiếu không khởi động lại container.
+Để đối chiếu gói đã gán với cấu hình của API đang chạy, dùng cùng lệnh Compose và thêm `--verify-plan`. Đặt `WMS_PILOT_VERIFY_TOKEN` trong phiên shell bằng token Admin còn hiệu lực của chính tenant. Lệnh dùng API quản trị để so sánh mã tenant, chế độ quản lý, mã gói và hạn mức đã áp trong Flask. Nếu sai lệch, lệnh trả lỗi và chỉ rõ trường cần đồng bộ. Việc đối chiếu không khởi động lại container.
 
 Các môi trường chạy trực tiếp tệp Compose cơ sở tiếp tục dùng `WMS_SERVICE_PLAN` và `WMS_ACTIVE_WAREHOUSE_LIMIT` trong tệp runtime riêng.
 

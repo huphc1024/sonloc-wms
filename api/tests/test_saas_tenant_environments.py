@@ -74,6 +74,30 @@ def test_managed_api_rejects_mismatched_or_incomplete_configuration(monkeypatch,
         create_app()
 
 
+def test_managed_api_checks_the_connected_database(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from app import create_app
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1/wms_pilot_alpha")
+    monkeypatch.setenv("WMS_PILOT_MANAGED", "1")
+    monkeypatch.setenv("WMS_PILOT_TENANT", "alpha")
+    monkeypatch.setenv("WMS_SERVICE_PLAN", "warehouse")
+    monkeypatch.delenv("WMS_SAAS_DATABASE", raising=False)
+    monkeypatch.delenv("WMS_SAAS_OPERATOR_IDS", raising=False)
+    statements = []
+
+    def scalar(statement):
+        statements.append(str(statement))
+        return "wms_pilot_beta"
+
+    monkeypatch.setattr(models.database.engine, "connect", lambda: nullcontext(SimpleNamespace(scalar=scalar)))
+    with pytest.raises(RuntimeError, match="Connected database does not match"):
+        create_app()
+    assert statements == ["SELECT current_database()"]
+
+
 def test_subscription_plan_catalog_requires_operator(console):
     client, operator, customer_admin = console
     endpoint = "/api/admin/subscriptions/plans"

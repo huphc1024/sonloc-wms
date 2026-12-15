@@ -94,7 +94,7 @@ and remain outside this execution plan.
    provisioned tenants remain on their existing bootstrap history.
 
 The checks verify the target identity and provenance before execution, verify
-the resulting public table and trigger inventory and key schema objects, and
+the public table and trigger inventory, key index definitions and validated foreign keys, and
 require the persistent singleton rows and baseline setting. The target database
 comment remains part of the profile evidence on reruns. Customer DB upgrades,
 adoption of existing databases and validation on PostgreSQL 16 require separate
