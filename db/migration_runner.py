@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import schema_manifest
+from . import schema_manifest, wms_pilot_baseline
 
 
 class Blocked(ValueError):
@@ -34,10 +34,23 @@ class Profile:
     # An entry explicitly allows this revision's SQL and defines its postconditions.
     tail: dict[int, Checks]
     empty_check: str = ""
+    snapshot_only: bool = False
 
 
-# Code review is required to add a profile. TP-004 does not establish one.
-PROFILES: tuple[Profile, ...] = ()
+# This profile records only the fresh snapshot. Existing databases require independent adoption evidence.
+PROFILES: tuple[Profile, ...] = (
+    Profile(
+        name=wms_pilot_baseline.PROFILE_NAME,
+        revision=wms_pilot_baseline.SOURCE_REVISION,
+        origin="snapshot",
+        covered_through=None,
+        evidence=wms_pilot_baseline.EVIDENCE,
+        baseline=Checks(wms_pilot_baseline.CATALOG, wms_pilot_baseline.DATA, wms_pilot_baseline.HISTORY),
+        tail={},
+        empty_check=wms_pilot_baseline.EMPTY,
+        snapshot_only=True,
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -207,8 +220,16 @@ def _prepare(profile, manifest):
             or not profile.name.strip() or (last is not None and last not in ids)
             or (profile.origin == "snapshot" and not profile.empty_check.strip())):
         raise Blocked("incomplete baseline evidence")
-    covered = 1 if last is None else ids.index(last) + 2
+    for checks in (profile.baseline, *profile.tail.values()):
+        if not all(q.strip() for q in (checks.catalog, checks.data, checks.history)):
+            raise Blocked("missing validation evidence")
     entries = [Entry(-1, schema["filename"], schema["sha256"], profile.origin)]
+    if profile.snapshot_only:
+        if profile.origin != "snapshot" or last is not None or profile.tail:
+            raise Blocked("snapshot-only profile cannot adopt or claim migrations")
+        return tuple(entries), 1
+
+    covered = 1 if last is None else ids.index(last) + 2
     for pos, item in enumerate(migrations, 1):
         identifier = item["id"]
         if pos >= covered:
@@ -218,9 +239,6 @@ def _prepare(profile, manifest):
                              "covered" if pos < covered else "executed"))
     if set(profile.tail) != set(ids[covered - 1:]):
         raise Blocked("unexpected tail approvals")
-    for checks in (profile.baseline, *profile.tail.values()):
-        if not all(q.strip() for q in (checks.catalog, checks.data, checks.history)):
-            raise Blocked("missing validation evidence")
     return tuple(entries), covered
 
 

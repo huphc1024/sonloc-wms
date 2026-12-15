@@ -19,9 +19,9 @@ Each migration commits separately, so earlier validated steps may persist.
 
 ## Approval boundary
 
-`PROFILES` is intentionally empty. TP-007 pins the snapshot and 90 migrations
-but supplies no approved history. No repository SQL is enabled. Review profiles
-in code, independent of the input SQL tree. Pin a full commit, unique name,
+TP-007 pins the snapshot and 90 migrations. The built-in WMS pilot profile allows
+a fresh snapshot. Adoption and migration tails require separate profiles backed
+by execution history. Review profiles in code, independent of the input SQL tree. Pin a full commit, unique name,
 evidence reference, origin, covered endpoint and exact tail. A new revision
 requires review. A ledger pinned to another revision is blocked even for an
 append-only change. Cross-revision adoption needs separate evidence and tooling.
@@ -49,3 +49,53 @@ defaults 020-025, data 026/074, function 057 and FKs 058-059. Replay of 020
 093 (conditional backfill) is explicitly blocked. Coverage requires separate
 evidence for their effects. Independent PostgreSQL testing is required before
 approving any real profile.
+
+
+## WMS pilot fresh PG18
+
+Profile `wms-pilot-fresh-pg18` installs the snapshot pinned to Git revision
+`70e43fab223f71e36c4a2cf27d0fd021ad935b36`. The ledger receives one snapshot row
+(ID `-1`). All 90 historical migration files are checksummed by the manifest
+and remain outside this execution plan.
+
+1. Create a dedicated UTF-8 PostgreSQL 18 database from `template0`. The database
+   name must be `wms_pilot_<tenant>` and its owner role must have the same name.
+   The role needs permission to install `pgcrypto` in that database.
+2. After verifying the database is newly created, record its provenance as its
+   owner. For tenant Alpha, run the following in the new database.
+
+   ```sql
+   COMMENT ON DATABASE wms_pilot_alpha IS 'TP-022 fresh snapshot: wms_pilot_alpha';
+   ```
+
+3. From the repository root, use a dedicated connection authenticated as that
+   owner. Supply the DSN through your environment. The default call below is a
+   dry run. After reviewing its single planned snapshot entry, repeat with
+   `dry_run=False` to apply it.
+
+   ```python
+   import os
+
+   import psycopg2
+
+   from db.migration_runner import run
+   from db.wms_pilot_baseline import PROFILE_NAME, SOURCE_REVISION
+
+   def connect():
+       return psycopg2.connect(os.environ["WMS_PILOT_BASELINE_DSN"])
+
+   plan = run(connect, SOURCE_REVISION, PROFILE_NAME, approve_baseline=PROFILE_NAME)
+   for entry in plan:
+       print(entry.filename, entry.status)
+   ```
+
+4. Verify a repeat plan returns zero entries. Provision the first admin or
+   import demo fixtures separately after successful bootstrap. Existing
+   provisioned tenants remain on their existing bootstrap history.
+
+The checks verify the target identity and provenance before execution, verify
+the resulting public table and trigger inventory and key schema objects, and
+require the persistent singleton rows and baseline setting. The target database
+comment remains part of the profile evidence on reruns. Customer DB upgrades,
+adoption of existing databases and validation on PostgreSQL 16 require separate
+evidence.

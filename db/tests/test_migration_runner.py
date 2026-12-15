@@ -269,6 +269,23 @@ class MigrationTest(unittest.TestCase):
             with self.assertRaisesRegex(runner.Blocked, "unsupported"):
                 runner._preflight(runner.Step((tail,), sql, AFTER))
 
+    def test_snapshot_only_records_snapshot_without_marking_migrations_covered(self):
+        self.profile = replace(self.profile, covered_through=None, tail={}, snapshot_only=True)
+        plan = self.invoke(dry=True)
+        self.assertEqual([(-1, "snapshot")], [(entry.identifier, entry.status) for entry in plan])
+        self.assertFalse(self.db.writes)
+        self.assertEqual(plan, self.invoke())
+        self.assertEqual([SCHEMA], self.db.applied)
+        self.assertEqual(1, len(self.db.rows))
+        self.assertEqual((), self.invoke(approve=False))
+
+    def test_snapshot_only_rejects_adoption_and_history_claims(self):
+        manifest = schema_manifest.build_manifest(schema_manifest.worktree_files(self.directory))
+        profile = replace(self.profile, covered_through=None, tail={}, snapshot_only=True)
+        for change in ({"origin": "adopted"}, {"covered_through": 8}, {"tail": {9: AFTER}}):
+            with self.assertRaisesRegex(runner.Blocked, "snapshot-only"):
+                runner._prepare(replace(profile, **change), manifest)
+
     def test_reject_wrappers_before_snapshot(self):
         self.tail.write_bytes(b"/* comment */ BeGiN; INSERT INTO demo VALUES(1); COMMIT;")
         self.save()
