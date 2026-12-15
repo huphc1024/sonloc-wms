@@ -26,13 +26,15 @@ def can_manage_subscriptions():
 def initialize_subscription_database(path):
     fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
     os.close(fd)
-    with closing(sqlite3.connect(path)) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript("""
+            BEGIN IMMEDIATE;
             CREATE TABLE IF NOT EXISTS subscriptions (
                 tenant TEXT PRIMARY KEY,
                 renewal_date TEXT NOT NULL,
                 payment_status TEXT NOT NULL CHECK (payment_status IN ('pending','paid','failed')),
-                revision INTEGER NOT NULL
+                revision INTEGER NOT NULL,
+                plan_code TEXT
             );
             CREATE TABLE IF NOT EXISTS subscription_history (
                 id INTEGER PRIMARY KEY,
@@ -68,6 +70,8 @@ def initialize_subscription_database(path):
             CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
                 ON tenant_environment_history(tenant, id DESC);
         """)
+        if not any(row[1] == "plan_code" for row in db.execute("PRAGMA table_info(subscriptions)")):
+            db.execute("ALTER TABLE subscriptions ADD COLUMN plan_code TEXT")
 
 
 def connect():
@@ -104,14 +108,16 @@ def save_subscription(tenant, current, revision, note):
         row = db.execute("SELECT * FROM subscriptions WHERE tenant = ?", (tenant,)).fetchone()
         if revision != (row["revision"] if row else 0):
             return False
+        current = {**current, "plan_code": current.get("plan_code") or (row["plan_code"] if row else None)}
         previous = {key: row[key] for key in current} if row else None
         if previous != current:
             db.execute("""
-                INSERT INTO subscriptions (tenant, renewal_date, payment_status, revision)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO subscriptions (tenant, renewal_date, payment_status, plan_code, revision)
+                VALUES (:tenant, :renewal_date, :payment_status, :plan_code, :revision)
                 ON CONFLICT (tenant) DO UPDATE SET renewal_date = excluded.renewal_date,
-                    payment_status = excluded.payment_status, revision = excluded.revision
-            """, (tenant, current["renewal_date"], current["payment_status"], revision + 1))
+                    payment_status = excluded.payment_status, plan_code = excluded.plan_code,
+                    revision = excluded.revision
+            """, {**current, "tenant": tenant, "revision": revision + 1})
             db.execute("""
                 INSERT INTO subscription_history (tenant, changed_at, operator, previous, current, note)
                 VALUES (?, ?, ?, ?, ?, ?)

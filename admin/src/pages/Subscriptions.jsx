@@ -4,12 +4,13 @@ import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 
-const EMPTY = { tenant: '', renewal_date: '', payment_status: 'pending', revision: 0, note: '' };
+const EMPTY = { tenant: '', renewal_date: '', payment_status: 'pending', plan_code: null, revision: 0, note: '' };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RENEWAL_TERMS = ['expired', 'due', 'upcoming', 'active'];
 const PAYMENT_STATUSES = ['pending', 'paid', 'failed'];
 const LABELS = {
   vi: {
+    plan: 'Gói thuê bao', unassigned: 'Chưa gán gói',
     tenant: 'Mã doanh nghiệp', renewal: 'Ngày gia hạn', payment: 'Thanh toán', term: 'Kỳ thuê bao',
     pending: 'Chờ thanh toán', paid: 'Đã thanh toán', failed: 'Thanh toán thất bại',
     expired: 'Quá hạn', due: 'Đến hạn hôm nay', upcoming: 'Đến hạn trong 7 ngày', active: 'Còn hạn', add: 'Thêm doanh nghiệp',
@@ -23,6 +24,7 @@ const LABELS = {
     saved: 'Đã lưu thuê bao.', empty: 'Chưa có hồ sơ thuê bao.',
   },
   en: {
+    plan: 'Subscription plan', unassigned: 'Unassigned',
     tenant: 'Company code', renewal: 'Renewal date', payment: 'Payment', term: 'Term',
     pending: 'Pending', paid: 'Paid', failed: 'Payment failed',
     expired: 'Overdue', due: 'Due today', upcoming: 'Due in the next 7 days', active: 'Active', add: 'Add company',
@@ -108,8 +110,14 @@ export default function Subscriptions() {
     }
   }
 
-  const describe = (record) => record
-    ? record.renewal_date + ' · ' + labels[record.payment_status] : labels.create;
+  const plans = data?.plans ?? [];
+  const planLabel = (code) => plans.find((plan) => plan.code === code)?.name ?? code ?? labels.unassigned;
+  const describe = (record) => {
+    if (!record) return labels.create;
+    const details = [record.renewal_date, labels[record.payment_status]];
+    if (Object.hasOwn(record, 'plan_code')) details.push(planLabel(record.plan_code));
+    return details.join(' · ');
+  };
   const tenantQuery = search.trim().toLowerCase();
   const filtered = data?.subscriptions.filter((row) => (
     row.tenant.includes(tenantQuery)
@@ -118,6 +126,7 @@ export default function Subscriptions() {
   ));
   const columns = [
     { key: 'tenant', label: labels.tenant, render: (row) => <button type="button" className="btn btn-sm" disabled={pending || saving} onClick={() => select(row)}>{row.tenant}</button> },
+    { key: 'plan_code', label: labels.plan, render: (row) => planLabel(row.plan_code) },
     { key: 'renewal_date', label: labels.renewal },
     { key: 'payment_status', label: labels.payment, render: (row) => labels[row.payment_status] },
     { key: 'term', label: labels.term, render: (row) => labels[renewalTerm(row.renewal_date, data.today)] },
@@ -158,6 +167,16 @@ export default function Subscriptions() {
           {PAYMENT_STATUSES.map((status) => <option key={status} value={status}>{labels[status]}</option>)}
         </select></label>
       </div>
+      <label className="form-group">{labels.plan}
+        <select
+          className="form-input"
+          value={form.plan_code ?? ''}
+          onChange={(event) => setForm({ ...form, plan_code: event.target.value || null })}
+        >
+          <option value="" disabled={Boolean(data?.subscriptions.find((row) => row.tenant === form.tenant)?.plan_code)}>{labels.unassigned}</option>
+          {plans.map((plan) => <option key={plan.code} value={plan.code}>{plan.name}</option>)}
+        </select>
+      </label>
       <label className="form-group">{labels.note}<textarea className="form-input" maxLength={500} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></label>
       <button type="submit" className="btn btn-primary" disabled={saving}>{t('common.save')}</button>{' '}
       <button type="button" className="btn" disabled={saving} onClick={() => { setForm(null); setError(''); setRevision((value) => value + 1); }}>{t('common.cancel')}</button>

@@ -27,6 +27,14 @@ class SaveSubscriptionRequest(BaseModel):
     payment_status: Literal["pending", "paid", "failed"]
     revision: int = Field(ge=0, le=2**53 - 1)
     note: str = Field(default="", max_length=500)
+    plan_code: str | None = None
+
+    @field_validator("plan_code")
+    @classmethod
+    def validate_plan_code(cls, value):
+        if value is not None and value not in SERVICE_PLANS:
+            raise ValueError("Unknown service plan")
+        return value
 
 
 @admin_bp.get("/subscriptions/access")
@@ -53,7 +61,10 @@ def subscription_plans():
 def subscriptions():
     if not can_manage_subscriptions():
         return jsonify({"error": "Permission denied"}), 403
-    response = jsonify(list_subscriptions(request.args.get("tenant")))
+    response = jsonify({
+        **list_subscriptions(request.args.get("tenant")),
+        "plans": [asdict(plan) for plan in SERVICE_PLANS.values()],
+    })
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -71,7 +82,11 @@ def update_subscription():
 
 @validate_body(SaveSubscriptionRequest)
 def _save_subscription(validated):
-    current = {"renewal_date": validated.renewal_date.isoformat(), "payment_status": validated.payment_status}
+    current = {
+        "renewal_date": validated.renewal_date.isoformat(),
+        "payment_status": validated.payment_status,
+        "plan_code": validated.plan_code,
+    }
     if not save_subscription(validated.tenant, current, validated.revision, validated.note.strip()):
         return jsonify({"error": "subscription_conflict"}), 409
     return jsonify({"saved": True})

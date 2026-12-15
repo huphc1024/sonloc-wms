@@ -78,6 +78,37 @@ NEW_RECORD = {
 }
 
 
+def test_assigns_plan_to_existing_and_new_subscriptions(console):
+    client, operator, customer_admin = console
+    endpoint = "/api/admin/subscriptions"
+    alpha = {"tenant": "alpha", "renewal_date": "2027-01-10", "payment_status": "paid", "revision": 1}
+    initial = client.get(endpoint, headers=operator).json["subscriptions"][0]
+    assert initial == {**alpha, "plan_code": None}
+    assignment = {**alpha, "plan_code": "warehouse", "note": "Pilot assignment"}
+
+    assert client.post(endpoint, headers=customer_admin, json=assignment).status_code == 403
+    assert client.post(endpoint, headers=operator, json={**assignment, "plan_code": "unknown"}).status_code == 400
+    assert client.post(endpoint, headers=operator, json=assignment).status_code == 200
+    assert client.post(endpoint, headers=operator, json=assignment).status_code == 409
+
+    data = client.get(f"{endpoint}?tenant=alpha", headers=operator).json
+    assert data["subscriptions"] == [{**initial, "revision": 2, "plan_code": "warehouse"}]
+    assert data["plans"][0]["name"] == "WMS Kho"
+    entry, = data["history"]
+    assert entry["previous"]["plan_code"] is None
+    assert entry["current"]["plan_code"] == "warehouse"
+    assert entry["note"] == "Pilot assignment"
+
+    assert client.post(endpoint, headers=operator, json={**alpha, "revision": 2}).status_code == 200
+    assert client.get(f"{endpoint}?tenant=alpha", headers=operator).json["history"] == [entry]
+    assert client.post(endpoint, headers=operator, json={
+        **alpha, "tenant": "beta", "revision": 0, "plan_code": "warehouse",
+    }).status_code == 200
+    beta = client.get(f"{endpoint}?tenant=beta", headers=operator).json
+    assert next(row for row in beta["subscriptions"] if row["tenant"] == "beta")["plan_code"] == "warehouse"
+    assert beta["history"][0]["previous"] is None
+
+
 def test_tracks_versions_without_changing_subscription(console):
     client, operator, _ = console
     assert client.post(ENDPOINT, headers=operator, json=NEW_RECORD).status_code == 200
