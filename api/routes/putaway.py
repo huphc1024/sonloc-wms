@@ -15,7 +15,7 @@ from services.audit_service import write_audit_log
 from services.billing_service import create_billing_event
 from services.inventory_service import move_inventory
 from services.pallet_service import lookup_pallet_by_code
-from constants import ACTION_PUTAWAY, BIN_PICKABLE, BIN_STAGING, BIN_PICKABLE_STAGING
+from constants import ACTION_PUTAWAY, BIN_PICKABLE, BIN_STAGING, BIN_PICKABLE_STAGING, BIN_QUARANTINE
 from utils.validation import validate_body
 
 putaway_bp = Blueprint("putaway", __name__)
@@ -353,7 +353,7 @@ def confirm_putaway(validated):
         return jsonify({"error": "Item not found"}), 404
 
     from_bin = g.db.execute(
-        text("SELECT bin_id, bin_code, warehouse_id FROM bins WHERE bin_id = :bin_id"),
+        text("SELECT bin_id, bin_code, warehouse_id, bin_type FROM bins WHERE bin_id = :bin_id FOR SHARE"),
         {"bin_id": from_bin_id},
     ).fetchone()
     if not from_bin:
@@ -372,6 +372,9 @@ def confirm_putaway(validated):
     ok, denied = check_warehouse_access(warehouse_id)
     if not ok:
         return denied
+
+    if from_bin.bin_type == BIN_QUARANTINE:
+        return jsonify({"error": "Use quarantine release to move stock out of this bin"}), 400
 
     # 1 & 2. Move inventory (decrement source, upsert destination)
     try:

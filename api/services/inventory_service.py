@@ -129,7 +129,7 @@ def add_inventory(
 
 def move_inventory(
     db, item_id, from_bin_id, to_bin_id, warehouse_id, quantity,
-    lot_number=None, pallet_id=None,
+    lot_number=None, pallet_id=None, *, require_unallocated=False,
 ):
     """Atomic bin-to-bin inventory transfer.
 
@@ -146,7 +146,7 @@ def move_inventory(
     source_inv = db.execute(
         text(
             """
-            SELECT inventory_id, quantity_on_hand, expiry_date
+            SELECT inventory_id, quantity_on_hand, quantity_allocated, expiry_date
             FROM inventory
             WHERE item_id = :item_id AND bin_id = :bin_id
               AND lot_number IS NOT DISTINCT FROM :lot_number
@@ -160,8 +160,10 @@ def move_inventory(
         },
     ).fetchone()
 
-    if not source_inv or source_inv.quantity_on_hand < quantity:
-        available = source_inv.quantity_on_hand if source_inv else 0
+    available = source_inv.quantity_on_hand if source_inv else 0
+    if source_inv and require_unallocated:
+        available -= source_inv.quantity_allocated
+    if available < quantity:
         raise ValueError(f"Insufficient inventory in source bin. Available: {available}")
     if pallet_id and source_inv.quantity_on_hand != quantity:
         raise ValueError(

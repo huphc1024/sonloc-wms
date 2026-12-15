@@ -1650,13 +1650,14 @@ def create_sales_order(validated):
         inv_rows = g.db.execute(
             text(
                 """
-                SELECT inventory_id,
-                       (quantity_on_hand - quantity_allocated) AS available
-                  FROM inventory
-                 WHERE item_id = :iid AND warehouse_id = :wid
-                   AND quantity_on_hand > quantity_allocated
-                 ORDER BY available DESC, inventory_id
-                 FOR UPDATE
+                SELECT inv.inventory_id,
+                       (inv.quantity_on_hand - inv.quantity_allocated) AS available
+                  FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id
+                 WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
+                   AND b.bin_type <> 'Quarantine'
+                   AND inv.quantity_on_hand > inv.quantity_allocated
+                 ORDER BY available DESC, inv.inventory_id
+                 FOR UPDATE OF inv
                 """
             ),
             {"iid": line["item_id"], "wid": data["warehouse_id"]},
@@ -2175,12 +2176,13 @@ def adjust_sales_order_line_allocation(so_id, so_line_id, validated):
         remaining = target - current
         rows = g.db.execute(
             text(
-                "SELECT inventory_id, (quantity_on_hand - quantity_allocated) AS available "
-                "  FROM inventory "
-                " WHERE item_id = :iid AND warehouse_id = :wh "
-                "   AND quantity_on_hand > quantity_allocated "
-                " ORDER BY available DESC, inventory_id "
-                " FOR UPDATE"
+                "SELECT inv.inventory_id, (inv.quantity_on_hand - inv.quantity_allocated) AS available "
+                "  FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id "
+                " WHERE inv.item_id = :iid AND inv.warehouse_id = :wh "
+                "   AND b.bin_type <> 'Quarantine' "
+                "   AND inv.quantity_on_hand > inv.quantity_allocated "
+                " ORDER BY available DESC, inv.inventory_id "
+                " FOR UPDATE OF inv"
             ),
             {"iid": line.item_id, "wh": line.warehouse_id},
         ).fetchall()

@@ -1425,7 +1425,10 @@ def record_admin_pick(db, *, so_id: int, picks, username: str) -> dict:
     # Bin-warehouse sanity. Loads every distinct bin in one query.
     bin_ids = sorted({p["bin_id"] for p in pick_entries})
     bin_rows = db.execute(
-        text("SELECT bin_id, warehouse_id FROM bins WHERE bin_id = ANY(:ids)"),
+        text(
+            "SELECT bin_id, warehouse_id FROM bins WHERE bin_id = ANY(:ids) "
+            "AND bin_type <> 'Quarantine' ORDER BY bin_id FOR SHARE"
+        ),
         {"ids": bin_ids},
     ).fetchall()
     bin_warehouse = {b.bin_id: b.warehouse_id for b in bin_rows}

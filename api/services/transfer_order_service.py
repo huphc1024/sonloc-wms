@@ -434,8 +434,8 @@ def submit_picks(db, to_id: int, username: str) -> dict:
 def evaluate_to_closure(db, to_id: int) -> bool:
     """Return True when the TO meets every closure condition: every
     line is APPROVED with approved_qty == picked_qty (or
-    SHORT_CLOSED) AND no PENDING approvals remain. Caller flips the
-    header to CLOSED and writes the audit row when this returns True."""
+    SHORT_CLOSED) AND no PENDING approvals remain. The resulting order can await destination
+    confirmation."""
     from sqlalchemy import text
 
     line_states = db.execute(

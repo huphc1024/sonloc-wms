@@ -102,7 +102,8 @@ Admin opens the TO detail and clicks **Approve** on a pending submission row.
   - Source: `inventory.quantity_allocated -= snapshot_qty`, `quantity_on_hand -= snapshot_qty` distributed across bins in `inventory_id ASC`.
   - Destination: `inventory.quantity_on_hand += snapshot_qty` at the destination warehouse's first **Staging** bin (INSERTs an inventory row when missing).
 - The approval row flips to APPROVED with `approved_at` + `approved_by`.
-- Closure check: when all lines are APPROVED with `approved_qty == picked_qty` (or SHORT_CLOSED) and no PENDING approvals remain, the header flips to CLOSED.
+- When all lines are APPROVED with `approved_qty == picked_qty` (or SHORT_CLOSED) and no PENDING approvals remain, the header waits in APPROVED for destination receipt.
+- After counting the full transfer at Staging, an operator with access to the destination and the Transfer Orders page uses **Confirm full receipt** in Admin. `POST /api/admin/transfer-orders/<to_id>/receive` closes the order and records who confirmed it at the destination. Repeating the request leaves inventory and the audit log unchanged. Partial and discrepant receipts need a separate workflow.
 - An `inventorytransfer.completed/1` event lands in the `integration_events` outbox so external consumers can react.
 
 **Required setup at the destination warehouse**: at least one bin with `bin_type='Staging'`. Approve returns 409 `no_destination_staging_bin` otherwise.

@@ -83,6 +83,7 @@ export default function TransferOrders() {
   const [detailLines, setDetailLines] = useState([]);
   const [detailApprovals, setDetailApprovals] = useState([]);
   const [actionError, setActionError] = useState('');
+  const [receiving, setReceiving] = useState(false);
 
   const [importing, setImporting] = useState(false);
   const [importForm, setImportForm] = useState({
@@ -143,6 +144,23 @@ export default function TransferOrders() {
       setDetailApprovals(data.approvals || []);
     }
     loadOrders();
+  }
+
+  async function receiveTO() {
+    setActionError('');
+    setReceiving(true);
+    try {
+      const response = await api.post(`/admin/transfer-orders/${selected.to_id}/receive`, {});
+      if (!response?.ok) {
+        setActionError(t('transferOrders.receiveFailed'));
+        return;
+      }
+      await refreshDetail();
+    } catch {
+      setActionError(t('transferOrders.receiveFailed'));
+    } finally {
+      setReceiving(false);
+    }
   }
 
   async function cancelTO() {
@@ -323,7 +341,7 @@ export default function TransferOrders() {
       labelKey: 'transferOrders.dest',
       render: (r) => warehouses.find((w) => w.warehouse_id === r.destination_warehouse_id)?.warehouse_code || r.destination_warehouse_id,
     },
-    { key: 'status', labelKey: 'common.status', render: (r) => <StatusTag status={r.status} /> },
+    { key: 'status', labelKey: 'common.status', render: (r) => r.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={r.status} /> },
     { key: 'created_by', labelKey: 'transferOrders.createdBy' },
     {
       key: 'created_at',
@@ -352,7 +370,7 @@ export default function TransferOrders() {
           {/* Translated like the status column beside it. */}
           {STATUS_OPTIONS.map((st) => (
             <option key={st} value={st}>
-              {st === 'All' ? t('common.all') : t(`status.${st}`)}
+              {st === 'All' ? t('common.all') : t(st === 'APPROVED' ? 'transferOrders.awaitingReceipt' : `status.${st}`)}
             </option>
           ))}
         </select>
@@ -392,6 +410,11 @@ export default function TransferOrders() {
               <button className="btn btn-danger" onClick={deleteTO} disabled={!canDelete}>{t('common.delete')}</button>
               <button className="btn" onClick={cancelTO} disabled={!canCancel}>{t('transferOrders.cancelTo')}</button>
               <button className="btn btn-primary" onClick={startPicking} disabled={!canStartPicking}>{t('transferOrders.startPicking')}</button>
+              {selected.can_receive && (
+                <button type="button" className="btn btn-primary" onClick={receiveTO} disabled={receiving}>
+                  {t(receiving ? 'common.saving' : 'transferOrders.confirmReceipt')}
+                </button>
+              )}
               <button className="btn" onClick={() => setSelected(null)}>{t('common.close')}</button>
             </>
           }
@@ -405,7 +428,7 @@ export default function TransferOrders() {
             <span className="detail-label">{t('transferOrders.destWh')}</span>
             <span>{warehouses.find((w) => w.warehouse_id === selected.destination_warehouse_id)?.warehouse_code || selected.destination_warehouse_id}</span>
             <span className="detail-label">{t('common.status')}</span>
-            <span><StatusTag status={selected.status} /></span>
+            <span>{selected.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={selected.status} />}</span>
             <span className="detail-label">{t('transferOrders.createdBy')}</span>
             <span>{selected.created_by}</span>
             <span className="detail-label">{t('common.notes')}</span>

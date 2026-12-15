@@ -339,7 +339,9 @@ class TestApprove:
         assert resp.status_code == 200, resp.get_json()
         body = resp.get_json()
         assert body["status"] == "APPROVED"
-        assert body["to_closed"] is True
+        assert body["to_closed"] is False
+        assert body["awaiting_receipt"] is True
+        assert _query("SELECT status FROM transfer_orders WHERE to_id = %s", (to_id,)) == [("APPROVED",)]
 
         # Source: 8 - 5 = 3 on hand; allocated dropped to 0.
         rows = _query(
@@ -373,6 +375,34 @@ class TestApprove:
         assert payload["from_warehouse_id"] == 1
         assert payload["to_warehouse_id"] == 2
         assert payload["lines"][0]["quantity"] == 5
+
+        def receiver_at(warehouse_id):
+            username = _seed_user()
+            _query("UPDATE users SET warehouse_ids = ARRAY[%s] WHERE username = %s", (warehouse_id, username))
+            _query(
+                "INSERT INTO user_page_permissions (user_id, page_key) "
+                "SELECT user_id, 'transfer-orders' FROM users WHERE username = %s",
+                (username,),
+            )
+            return username, _login(client, username)
+
+        _, source_headers = receiver_at(1)
+        receiver, destination_headers = receiver_at(2)
+        receive_path = f"/api/admin/transfer-orders/{to_id}/receive"
+        assert client.post(receive_path, headers=source_headers).status_code == 403
+        for _ in range(2):
+            response = client.post(receive_path, headers=destination_headers)
+            assert response.status_code == 200, response.get_json()
+            assert response.get_json()["status"] == "CLOSED"
+        assert _query(
+            "SELECT quantity_on_hand FROM inventory WHERE bin_id = %s AND item_id = 1",
+            (dest_bin,),
+        ) == [(5,)]
+        assert _query(
+            "SELECT user_id, warehouse_id FROM audit_log "
+            "WHERE action_type = 'TO_CLOSED' AND entity_type = 'TO' AND entity_id = %s",
+            (to_id,),
+        ) == [(receiver, 2)]
 
     def test_self_approval_blocked(self, client):
         # Picker submits, then logs in and tries to approve own

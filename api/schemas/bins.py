@@ -5,7 +5,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-VALID_BIN_TYPES = ("Staging", "PickableStaging", "Pickable")
+VALID_BIN_TYPES = ("Staging", "PickableStaging", "Pickable", "Quarantine")
 
 
 class CreateBinRequest(BaseModel):

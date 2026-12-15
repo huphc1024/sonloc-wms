@@ -191,6 +191,7 @@ ACTION_CANCEL = "CANCEL"
 ACTION_PARTIAL_FULFILL     = "PARTIAL_FULFILL"
 ACTION_BACKORDER_CANCELLED = "BACKORDER_CANCELLED"
 ACTION_TRANSFER = "TRANSFER"
+ACTION_QUARANTINE_RELEASE = "QUARANTINE_RELEASE"
 ACTION_ADJUST = "ADJUST"
 ACTION_COUNT = "COUNT"
 
@@ -305,6 +306,7 @@ ACTION_TO_CLOSED            = "TO_CLOSED"
 BIN_STAGING = "Staging"
 BIN_PICKABLE_STAGING = "PickableStaging"
 BIN_PICKABLE = "Pickable"
+BIN_QUARANTINE = "Quarantine"
 
 # User roles
 ROLE_ADMIN = "ADMIN"
@@ -387,10 +389,13 @@ ALL_PAGE_KEYS = (
 # grid renders them in a separate "Overrides" group.
 OVERRIDE_SO_FULL_EDIT = "so-full-edit"
 OVERRIDE_WAREHOUSE_MAP_EDIT = "warehouse-map-edit"
+OVERRIDE_QUARANTINE_RELEASE = "quarantine-release"
 ALL_OVERRIDE_KEYS = (
+    OVERRIDE_QUARANTINE_RELEASE,
     OVERRIDE_SO_FULL_EDIT,
     OVERRIDE_WAREHOUSE_MAP_EDIT,
 )
+ADMIN_OVERRIDE_KEYS = tuple(key for key in ALL_OVERRIDE_KEYS if key != OVERRIDE_QUARANTINE_RELEASE)
 
 # mig 088: source of truth for customer_user_permissions.feature_key --
 # what a customer portal login can see. Same relationship as

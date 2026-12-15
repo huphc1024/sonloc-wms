@@ -14,7 +14,7 @@ import { useLocale } from '../i18n/locale.jsx';
 const ACTION_CATEGORY = {
   RECEIVE: 'lifecycle', PUTAWAY: 'lifecycle', PICK: 'lifecycle',
   PACK: 'lifecycle', SHIP: 'lifecycle', TRANSFER: 'lifecycle',
-  COUNT: 'success', ADJUST: 'warning',
+  QUARANTINE_RELEASE: 'success', COUNT: 'success', ADJUST: 'warning',
   RECEIVE_CANCEL: 'warning', SHIP_VOID: 'warning', CANCEL: 'warning',
   TOKEN_ISSUE: 'security', TOKEN_ROTATE: 'security',
   TOKEN_REVOKE: 'security', TOKEN_DELETE: 'danger',

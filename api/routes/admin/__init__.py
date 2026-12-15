@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 admin_bp = Blueprint("admin", __name__)
 
 VALID_ZONE_TYPES = ("RECEIVING", "STORAGE", "PICKING", "STAGING", "SHIPPING")
-VALID_BIN_TYPES = ("Staging", "PickableStaging", "Pickable")
+VALID_BIN_TYPES = ("Staging", "PickableStaging", "Pickable", "Quarantine")
 VALID_ROLES = ("ADMIN", "USER")
 
 

@@ -208,6 +208,16 @@ def test_inventory_derives_available_from_on_hand_minus_allocated(client, world)
     assert row["quantity_available"] == 30
 
 
+def test_inventory_excludes_quarantined_stock_from_available_quantity(client, world):
+    world.cur.execute("UPDATE bins SET bin_type = 'Quarantine' WHERE bin_id = %s", (SECOND_BIN_ID,))
+    world.stock(world.a_item, 7, bin_id=SECOND_BIN_ID)
+    result = client.get("/api/portal/inventory", headers=world.a_auth)
+    assert result.status_code == 200
+    row = result.get_json()["items"][0]
+    assert row["quantity_on_hand"] == 47
+    assert row["quantity_available"] == 30
+
+
 def test_inventory_does_not_leak_the_warehouse_layout(client, world):
     """Bin and zone are the operator's layout, not the tenant's data."""
     r = client.get("/api/portal/inventory", headers=world.a_auth)

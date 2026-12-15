@@ -442,6 +442,20 @@ class TestWarehouseScope:
 
 
 class TestAvailableMath:
+    def test_quarantined_stock_is_unavailable(self, client, pos_token, seed_data):
+        bin_id = _insert_bin(1, f"HOLD-{uuid.uuid4().hex[:6]}")
+        sku = f"HOLD-{uuid.uuid4().hex[:6]}"
+        item_id = _insert_item(sku=sku)
+        with get_raw_connection().cursor() as cur:
+            cur.execute("UPDATE bins SET bin_type = 'Quarantine' WHERE bin_id = %s", (bin_id,))
+        _insert_inventory(item_id, bin_id, 1, on_hand=10)
+        result = client.get(
+            f"/api/v1/pos/availability?sku={sku}",
+            headers={"X-WMS-Token": pos_token["plaintext"]},
+        )
+        assert result.status_code == 200
+        assert result.get_json()["availability"] == []
+
     def test_fully_allocated_inventory_omits_bin(self, client, seed_data):
         """on_hand=10, allocated=10 -> qty_available=0; the bin must
         be omitted from the response, and if it's the only bin in the

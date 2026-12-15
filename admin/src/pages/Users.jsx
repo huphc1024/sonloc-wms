@@ -152,6 +152,7 @@ const PAGE_GROUPS = [
     isOverride: true,
     pages: [
       { key: 'so-full-edit', labelKey: 'users.overrideSoFullEdit' },
+      { key: 'quarantine-release', labelKey: 'users.overrideQuarantineRelease' },
       { key: 'warehouse-map-edit', labelKey: 'users.overrideMapEdit' },
     ],
   },

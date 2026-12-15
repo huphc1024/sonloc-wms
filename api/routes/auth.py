@@ -163,12 +163,12 @@ def me():
     # ride on the same user_page_permissions table but live in a
     # separate response field so the frontend can light up edit
     # controls without scanning allowed_pages for the override slug.
-    # ADMIN gets every override implicitly.
-    from constants import ALL_PAGE_KEYS, ALL_OVERRIDE_KEYS
+    # The quarantine release grant is restricted to scoped warehouse operators.
+    from constants import ADMIN_OVERRIDE_KEYS, ALL_PAGE_KEYS, ALL_OVERRIDE_KEYS
     override_set = set(ALL_OVERRIDE_KEYS)
     if row.role == "ADMIN":
         allowed_pages = list(ALL_PAGE_KEYS)
-        allowed_overrides = list(ALL_OVERRIDE_KEYS)
+        allowed_overrides = list(ADMIN_OVERRIDE_KEYS)
     else:
         page_rows = g.db.execute(
             text("SELECT page_key FROM user_page_permissions WHERE user_id = :uid"),

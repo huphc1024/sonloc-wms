@@ -12,6 +12,7 @@ import RichText from '../i18n/RichText.jsx';
 // using the same keys the simulation page shows for the same three.
 const BIN_TYPES = [
   { value: 'Staging', labelKey: 'warehouseSimulation.binTypeStaging' },
+  { value: 'Quarantine', labelKey: 'warehouseSimulation.binTypeQuarantine' },
   { value: 'PickableStaging', labelKey: 'warehouseSimulation.binTypePickableStaging' },
   { value: 'Pickable', labelKey: 'warehouseSimulation.binTypePickable' },
 ];

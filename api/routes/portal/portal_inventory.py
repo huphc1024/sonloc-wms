@@ -48,9 +48,11 @@ def inventory():
                    w.warehouse_name,
                    SUM(inv.quantity_on_hand)                          AS on_hand,
                    SUM(inv.quantity_allocated)                        AS allocated,
-                   SUM(inv.quantity_on_hand - inv.quantity_allocated) AS available
+                   SUM(CASE WHEN b.bin_type = 'Quarantine' THEN 0
+                            ELSE inv.quantity_on_hand - inv.quantity_allocated END) AS available
             FROM inventory inv
             JOIN items i      ON i.item_id = inv.item_id
+            JOIN bins b       ON b.bin_id = inv.bin_id
             JOIN warehouses w ON w.warehouse_id = inv.warehouse_id
             WHERE inv.quantity_on_hand > 0
               {scope}

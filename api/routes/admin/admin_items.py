@@ -9,12 +9,14 @@ from sqlalchemy import text
 
 from pydantic import ValidationError
 
-from middleware.auth_middleware import require_admin_or_page_permission, require_auth
+from middleware.auth_middleware import (
+    has_override, require_admin_or_page_permission, require_auth, warehouse_scope_clause,
+)
 from middleware.db import with_db
 from routes.admin import admin_bp
 from datetime import timezone
 
-from constants import ACTION_ADJUST, ADJ_APPROVED, BIN_PICKABLE
+from constants import ACTION_ADJUST, ADJ_APPROVED, BIN_PICKABLE, BIN_QUARANTINE, OVERRIDE_QUARANTINE_RELEASE
 from schemas.csv_import import (
     BinImportRow,
     InventoryAdjustmentImportRow,
@@ -395,6 +397,10 @@ def list_inventory():
     item_id = request.args.get("item_id", type=int)
     bin_id = request.args.get("bin_id", type=int)
     search = (request.args.get("q") or "").strip()
+    scope, scope_params = warehouse_scope_clause("inv.warehouse_id")
+    if scope:
+        where_clauses.append(scope.removeprefix("AND "))
+        params.update(scope_params)
     if warehouse_id:
         where_clauses.append("inv.warehouse_id = :wid")
         params["wid"] = warehouse_id
@@ -445,7 +451,7 @@ def list_inventory():
                          AND so.status IN ('OPEN', 'PICKED', 'PACKED')
                          AND sol.quantity_ordered > sol.quantity_shipped
                    ), 0) AS committed_to_orders,
-                   inv.lot_number, inv.last_counted_at
+                   inv.warehouse_id, inv.lot_number, inv.pallet_id, b.bin_type, inv.last_counted_at
             FROM inventory inv
             JOIN items i ON i.item_id = inv.item_id
             JOIN bins b ON b.bin_id = inv.bin_id
@@ -456,12 +462,18 @@ def list_inventory():
         params,
     ).fetchall()
 
+    can_release_quarantine = has_override(OVERRIDE_QUARANTINE_RELEASE)
     return jsonify({
         "inventory": [
             {"inventory_id": r.inventory_id, "item_id": r.item_id, "sku": r.sku, "item_name": r.item_name,
              "bin_id": r.bin_id, "bin_code": r.bin_code, "zone_name": r.zone_name,
              "quantity_on_hand": r.quantity_on_hand, "quantity_allocated": r.quantity_allocated,
-             "quantity_available": r.quantity_available,
+             "quantity_available": 0 if r.bin_type == BIN_QUARANTINE else r.quantity_available,
+             "warehouse_id": r.warehouse_id, "bin_type": r.bin_type,
+             "quarantine_release_quantity": (
+                 max(0, r.quantity_available) if can_release_quarantine
+                 and r.bin_type == BIN_QUARANTINE and r.pallet_id is None else 0
+             ),
              "committed_to_orders": r.committed_to_orders,
              "lot_number": r.lot_number,
              "last_counted_at": r.last_counted_at.isoformat() if r.last_counted_at else None}

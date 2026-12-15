@@ -236,6 +236,7 @@ def availability():
               JOIN bins b       ON b.bin_id       = inv.bin_id
              WHERE inv.item_id      = :item_id
                AND inv.warehouse_id = ANY(:wh_ids)
+               AND b.bin_type <> 'Quarantine'
              GROUP BY w.warehouse_code, w.warehouse_name, b.bin_code
              HAVING SUM(inv.quantity_on_hand - inv.quantity_allocated) > 0
              ORDER BY w.warehouse_code, b.bin_code
@@ -255,9 +256,10 @@ def availability():
             text(
                 """
                 SELECT 1
-                  FROM inventory inv
+                  FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id      = :item_id
                    AND inv.warehouse_id != ALL(:wh_ids)
+                   AND b.bin_type <> 'Quarantine'
                    AND (inv.quantity_on_hand - inv.quantity_allocated) > 0
                  LIMIT 1
                 """
@@ -512,6 +514,7 @@ def validate_cart():
               LEFT JOIN warehouses w   ON w.warehouse_code   = i.warehouse_code
               LEFT JOIN bins       b   ON b.bin_code         = i.bin_code
                                        AND b.warehouse_id    = w.warehouse_id
+                                       AND b.bin_type        <> 'Quarantine'
               LEFT JOIN inventory  inv ON inv.item_id        = itm.item_id
                                        AND inv.bin_id        = b.bin_id
                                        AND inv.warehouse_id  = w.warehouse_id
@@ -1096,14 +1099,15 @@ def checkout():
                 inv = g.db.execute(
                     text(
                         """
-                        SELECT inventory_id, quantity_on_hand, quantity_allocated
-                          FROM inventory
-                         WHERE item_id = :item_id
-                           AND warehouse_id = :wh_id
-                           AND bin_id = :bin_id
-                         ORDER BY inventory_id
+                        SELECT inv.inventory_id, inv.quantity_on_hand, inv.quantity_allocated
+                          FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id
+                         WHERE inv.item_id = :item_id
+                           AND inv.warehouse_id = :wh_id
+                           AND inv.bin_id = :bin_id
+                           AND b.bin_type <> 'Quarantine'
+                         ORDER BY inv.inventory_id
                          LIMIT 1
-                         FOR UPDATE
+                         FOR UPDATE OF inv
                         """
                     ),
                     {

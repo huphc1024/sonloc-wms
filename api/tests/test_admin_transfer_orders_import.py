@@ -170,6 +170,27 @@ class TestImport:
         assert audit[0][0]["line_count"] == 2
         assert audit[0][0]["shortage_count"] == 0
 
+    def test_quarantined_stock_is_excluded_from_transfer_allocation(self, client, auth_headers, two_skus):
+        item_id, _ = two_skus
+        _query(
+            "UPDATE bins SET bin_type = 'Quarantine' "
+            "WHERE bin_id IN (SELECT bin_id FROM inventory WHERE item_id = %s AND warehouse_id = 1)",
+            (item_id,),
+        )
+        sku = _query("SELECT sku FROM items WHERE item_id = %s", (item_id,))[0][0]
+        result = client.post(
+            "/api/admin/transfer-orders/import",
+            json={
+                "source_warehouse_code": _warehouse_code(1),
+                "destination_warehouse_code": _warehouse_code(2),
+                "records": [{"sku": sku, "quantity": 1}],
+            },
+            headers=auth_headers,
+        )
+        assert result.status_code == 201, result.get_json()
+        assert result.get_json()["shortages"]
+        assert _allocated(item_id, 1) == 0
+
     def test_partial_shortage(self, client, auth_headers, two_skus):
         a, _ = two_skus
         _set_inventory(a, 1, 30, 0)

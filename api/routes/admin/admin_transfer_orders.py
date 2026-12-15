@@ -32,7 +32,7 @@ from constants import (
     ACTION_TO_REJECTED,
     ACTION_TO_SUBMITTED,
 )
-from middleware.auth_middleware import require_admin_or_page_permission, require_auth
+from middleware.auth_middleware import check_warehouse_access, require_admin_or_page_permission, require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
 from schemas.csv_import import TransferOrderImportRow
@@ -46,6 +46,7 @@ from services.transfer_order_service import (
     TO_LINE_PARTIALLY_PICKED,
     TO_LINE_PICKED,
     TO_LINE_SHORT_CLOSED,
+    TO_STATUS_APPROVED,
     TO_STATUS_AWAITING_APPROVAL,
     TO_STATUS_CANCELLED,
     TO_STATUS_CLOSED,
@@ -239,8 +240,12 @@ def get_transfer_order(to_id):
         {"tid": to_id},
     ).fetchall()
 
+    can_receive, _ = check_warehouse_access(header.destination_warehouse_id)
     return jsonify({
-        "transfer_order": _serialise_to_header(header),
+        "transfer_order": {
+            **_serialise_to_header(header),
+            "can_receive": can_receive and header.status == TO_STATUS_APPROVED,
+        },
         "lines": [_serialise_to_line(r) for r in lines],
         "approvals": [_serialise_to_approval(r) for r in approvals],
     })
@@ -292,7 +297,9 @@ def _release_inventory_allocation(
             """
             SELECT inv.inventory_id, inv.quantity_allocated
               FROM inventory inv
+              JOIN bins b ON b.bin_id = inv.bin_id
              WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
+               AND b.bin_type <> 'Quarantine'
                AND inv.quantity_allocated > 0
              ORDER BY inv.inventory_id ASC
              FOR UPDATE OF inv
@@ -652,7 +659,9 @@ def import_transfer_order():
                 SELECT inv.inventory_id, inv.quantity_on_hand,
                        inv.quantity_allocated
                   FROM inventory inv
+                  JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
+                   AND b.bin_type <> 'Quarantine'
                  ORDER BY inv.inventory_id ASC
                  FOR UPDATE OF inv
                 """
@@ -873,7 +882,9 @@ def start_to_picking(to_id):
                 SELECT inv.inventory_id, inv.bin_id, inv.quantity_on_hand,
                        inv.quantity_allocated
                   FROM inventory inv
+                  JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
+                   AND b.bin_type <> 'Quarantine'
                    AND inv.quantity_on_hand > 0
                  ORDER BY inv.inventory_id ASC
                 """
@@ -1046,7 +1057,9 @@ def _decrement_source_inventory(
             SELECT inv.inventory_id, inv.quantity_on_hand,
                    inv.quantity_allocated
               FROM inventory inv
+              JOIN bins b ON b.bin_id = inv.bin_id
              WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
+               AND b.bin_type <> 'Quarantine'
                AND inv.quantity_allocated > 0
              ORDER BY inv.inventory_id ASC
              FOR UPDATE OF inv
@@ -1284,26 +1297,16 @@ def approve_transfer_order_approval(to_id, approval_id):
         },
     )
 
-    closed = False
-    if evaluate_to_closure(g.db, to_id):
+    awaiting_receipt = evaluate_to_closure(g.db, to_id)
+    if awaiting_receipt:
         g.db.execute(
             text(
                 "UPDATE transfer_orders "
                 "   SET status = :st, updated_at = NOW() "
                 " WHERE to_id = :tid"
             ),
-            {"st": TO_STATUS_CLOSED, "tid": to_id},
+            {"st": TO_STATUS_APPROVED, "tid": to_id},
         )
-        write_audit_log(
-            g.db,
-            action_type=ACTION_TO_CLOSED,
-            entity_type="TO",
-            entity_id=to_id,
-            user_id=g.current_user["username"],
-            warehouse_id=header.source_warehouse_id,
-            details={"to_number": header.to_number},
-        )
-        closed = True
 
     if event_lines:
         emit_event(
@@ -1329,9 +1332,46 @@ def approve_transfer_order_approval(to_id, approval_id):
     return jsonify({
         "to_approval_id": approval_id,
         "status": "APPROVED",
-        "to_closed": closed,
+        "to_closed": False,
+        "awaiting_receipt": awaiting_receipt,
         "line_count": len(event_lines),
     })
+
+
+@admin_bp.post("/transfer-orders/<int:to_id>/receive")
+@require_auth
+@require_admin_or_page_permission("transfer-orders")
+@with_db
+def receive_transfer_order(to_id):
+    header = g.db.execute(
+        text("SELECT to_number, status, destination_warehouse_id FROM transfer_orders WHERE to_id = :tid FOR UPDATE"),
+        {"tid": to_id},
+    ).fetchone()
+    if not header:
+        return jsonify({"error": "Transfer order not found"}), 404
+    allowed, denied = check_warehouse_access(header.destination_warehouse_id)
+    if not allowed:
+        return denied
+    if header.status == TO_STATUS_CLOSED:
+        return jsonify({"status": TO_STATUS_CLOSED})
+    if header.status != TO_STATUS_APPROVED:
+        return jsonify({"error": "transfer_not_ready_to_receive"}), 409
+
+    g.db.execute(
+        text("UPDATE transfer_orders SET status = :st, updated_at = NOW() WHERE to_id = :tid"),
+        {"st": TO_STATUS_CLOSED, "tid": to_id},
+    )
+    write_audit_log(
+        g.db,
+        action_type=ACTION_TO_CLOSED,
+        entity_type="TO",
+        entity_id=to_id,
+        user_id=g.current_user["username"],
+        warehouse_id=header.destination_warehouse_id,
+        details={"to_number": header.to_number, "destination_receipt": True},
+    )
+    g.db.commit()
+    return jsonify({"status": TO_STATUS_CLOSED})
 
 
 # ============================================================

@@ -13,6 +13,7 @@ from constants import (
     BATCH_OPEN, BATCH_IN_PROGRESS,
     ADJ_PENDING, ADJ_APPROVED, ADJ_REJECTED,
     BIN_STAGING, ACTION_ADJUST,
+    ADMIN_OVERRIDE_KEYS,
     ALL_OVERRIDE_KEYS,
     ALL_PAGE_KEYS,
 )
@@ -265,7 +266,7 @@ def get_user_permissions(user_id):
         return jsonify({
             "user_id": user_id,
             "role": "ADMIN",
-            "page_keys": list(ALL_PAGE_KEYS) + list(ALL_OVERRIDE_KEYS),
+            "page_keys": list(ALL_PAGE_KEYS) + list(ADMIN_OVERRIDE_KEYS),
             "is_full_access": True,
         })
 
@@ -327,7 +328,7 @@ def replace_user_permissions(user_id, validated):
         return jsonify({
             "user_id": user_id,
             "role": "ADMIN",
-            "page_keys": list(ALL_PAGE_KEYS) + list(ALL_OVERRIDE_KEYS),
+            "page_keys": list(ALL_PAGE_KEYS) + list(ADMIN_OVERRIDE_KEYS),
             "is_full_access": True,
         })
 

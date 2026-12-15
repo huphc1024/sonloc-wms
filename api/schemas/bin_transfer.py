@@ -1,6 +1,7 @@
 """Bin transfer request schemas."""
 
 from typing import Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -12,6 +13,7 @@ class MoveRequest(BaseModel):
     quantity: int = Field(..., gt=0, le=100000)
     reason: Optional[str] = Field(None, max_length=500)
     lot_number: Optional[str] = Field(None, max_length=100)
+    release_id: UUID | None = None
 
     @model_validator(mode="after")
     def bins_must_differ(self):

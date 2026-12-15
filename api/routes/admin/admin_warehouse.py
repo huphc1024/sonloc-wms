@@ -6,8 +6,10 @@ import uuid
 from flask import current_app, g, jsonify, request
 from sqlalchemy import text
 
-from constants import ACTION_TRANSFER
-from middleware.auth_middleware import require_admin_or_page_permission, require_auth
+from constants import ACTION_TRANSFER, BIN_QUARANTINE
+from middleware.auth_middleware import (
+    require_admin_or_page_permission, require_auth, warehouse_scope_clause,
+)
 from middleware.db import with_db
 from routes.admin import VALID_BIN_TYPES, VALID_ZONE_TYPES, admin_bp
 from schemas.bins import CreateBinRequest, UpdateBinRequest
@@ -49,18 +51,22 @@ def _warehouse_quota_error():
 
 @admin_bp.route("/warehouses", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("warehouses")
+@require_admin_or_page_permission("warehouses", "inventory")
 @with_db
 def list_warehouses():
     page = request.args.get("page", 1, type=int)
     per_page = min(request.args.get("per_page", 50, type=int), 1000)
 
-    total = g.db.execute(text("SELECT COUNT(*) FROM warehouses")).scalar()
+    scope, params = warehouse_scope_clause()
+    total = g.db.execute(text(f"SELECT COUNT(*) FROM warehouses WHERE TRUE {scope}"), params).scalar()
     pages = max(1, math.ceil(total / per_page))
 
     rows = g.db.execute(
-        text("SELECT warehouse_id, warehouse_code, warehouse_name, address, is_active, created_at FROM warehouses ORDER BY warehouse_id LIMIT :limit OFFSET :offset"),
-        {"limit": per_page, "offset": (page - 1) * per_page},
+        text(f"""
+            SELECT warehouse_id, warehouse_code, warehouse_name, address, is_active, created_at
+            FROM warehouses WHERE TRUE {scope} ORDER BY warehouse_id LIMIT :limit OFFSET :offset
+        """),
+        {**params, "limit": per_page, "offset": (page - 1) * per_page},
     ).fetchall()
     return jsonify({
         "warehouses": [
@@ -501,9 +507,20 @@ def create_bin(validated):
 def update_bin(bin_id, validated):
     data = validated.model_dump(exclude_unset=True)
 
-    existing = g.db.execute(text("SELECT bin_id FROM bins WHERE bin_id = :bid"), {"bid": bin_id}).fetchone()
+    existing = g.db.execute(
+        text("SELECT bin_type FROM bins WHERE bin_id = :bid FOR UPDATE"), {"bid": bin_id}
+    ).fetchone()
     if not existing:
         return jsonify({"error": "Bin not found"}), 404
+
+    next_type = data.get("bin_type", existing.bin_type)
+    if (next_type != existing.bin_type
+            and BIN_QUARANTINE in (existing.bin_type, next_type)
+            and g.db.execute(
+                text("SELECT 1 FROM inventory WHERE bin_id = :bid AND quantity_on_hand > 0 LIMIT 1"),
+                {"bid": bin_id},
+            ).scalar()):
+        return jsonify({"error": "A bin must be empty before changing its quarantine designation"}), 409
 
     ALLOWED_FIELDS = {
         "bin_code", "bin_barcode", "bin_type", "aisle", "row_num",
@@ -604,11 +621,14 @@ def create_inter_warehouse_transfer(validated):
 
     # Validate source bin exists in source warehouse
     from_bin = g.db.execute(
-        text("SELECT bin_id, bin_code FROM bins WHERE bin_id = :bid AND warehouse_id = :wid"),
+        text("SELECT bin_id, bin_code, bin_type FROM bins WHERE bin_id = :bid AND warehouse_id = :wid FOR SHARE"),
         {"bid": from_bin_id, "wid": from_warehouse_id},
     ).fetchone()
     if not from_bin:
         return jsonify({"error": "Source bin not found in the specified source warehouse"}), 404
+
+    if from_bin.bin_type == BIN_QUARANTINE:
+        return jsonify({"error": "Release quarantined stock before transferring it to another warehouse"}), 400
 
     # Validate destination bin exists in destination warehouse
     to_bin = g.db.execute(

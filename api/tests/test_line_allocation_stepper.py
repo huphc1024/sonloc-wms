@@ -96,6 +96,24 @@ class TestAllocationStepper:
         assert resp.get_json()["quantity_allocated"] == 1
         assert _item_allocated(item_id) == inv_before + 1
 
+    def test_increase_excludes_quarantine(self, client, auth_headers):
+        so_line_id, item_id = _first_line()
+        _exec(
+            "UPDATE sales_order_lines SET quantity_allocated = 0, quantity_picked = 0 "
+            "WHERE so_line_id = %s",
+            (so_line_id,),
+        )
+        _exec(
+            "UPDATE bins SET bin_type = 'Quarantine' WHERE bin_id IN "
+            "(SELECT bin_id FROM inventory WHERE item_id = %s AND warehouse_id = 1)",
+            (item_id,),
+        )
+        inv_before = _item_allocated(item_id)
+        result = _patch(client, auth_headers, so_line_id, 1)
+        assert result.status_code == 200, result.get_json()
+        assert result.get_json()["quantity_allocated"] == 0
+        assert _item_allocated(item_id) == inv_before
+
     def test_clamp_not_below_picked(self, client, auth_headers):
         so_line_id, _ = _first_line()
         _exec(
