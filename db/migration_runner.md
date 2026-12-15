@@ -39,8 +39,9 @@ reference hash without executing the snapshot. Covered IDs never run. Only
 tail files actually applied by the runner receive executed status. Review every
 allowed statement for transactional safety and side effects, including triggers,
 functions and sequences. The parser rejects transaction control, session changes
-and statement types outside the narrow allowlist. It cannot establish safety
-of called functions. Never strip wrappers or split SQL to bypass a blocker.
+and statement types outside the narrow allowlist. The approved bootstrap snapshot
+can declare functions and triggers. Tail migrations still use the existing
+allowlist. Profile review must assess what snapshot functions and triggers do. Never strip wrappers or split SQL to bypass a blocker.
 
 TP-004 requires reconciliation of 008 prerequisites, missing seeds 009-010,
 defaults 020-025, data 026/074, function 057 and FKs 058-059. Replay of 020

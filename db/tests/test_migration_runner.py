@@ -255,6 +255,20 @@ class MigrationTest(unittest.TestCase):
             with self.assertRaises(runner.Blocked):
                 runner._preflight(runner.Step((entry,), sql, AFTER))
 
+    def test_functions_and_triggers_are_only_allowed_in_approved_snapshot(self):
+        snapshot = runner.Entry(-1, "schema.sql", "digest", "snapshot")
+        tail = runner.Entry(9, "009_tail.sql", "digest", "executed")
+        declarations = (
+            b"CREATE FUNCTION demo_fn() RETURNS trigger LANGUAGE plpgsql "
+            b"AS $$BEGIN RETURN NEW; END$$;",
+            b"CREATE TRIGGER demo_trg BEFORE INSERT ON demo "
+            b"FOR EACH ROW EXECUTE FUNCTION demo_fn();",
+        )
+        runner._preflight(runner.Step((snapshot,), b" ".join(declarations), AFTER))
+        for sql in declarations:
+            with self.assertRaisesRegex(runner.Blocked, "unsupported"):
+                runner._preflight(runner.Step((tail,), sql, AFTER))
+
     def test_reject_wrappers_before_snapshot(self):
         self.tail.write_bytes(b"/* comment */ BeGiN; INSERT INTO demo VALUES(1); COMMIT;")
         self.save()

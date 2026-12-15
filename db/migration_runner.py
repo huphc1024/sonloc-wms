@@ -91,6 +91,10 @@ def _preflight(step):
         "CreateStmt", "IndexStmt", "AlterTableStmt", "InsertStmt", "UpdateStmt",
         "DeleteStmt", "CommentStmt", "CreateExtensionStmt", "CreateSeqStmt",
     }
+    # Only the approved bootstrap snapshot can install functions and triggers.
+    first_entry = step.entries[0]
+    if first_entry.identifier == -1 and first_entry.status == "snapshot":
+        allowed.update(("CreateFunctionStmt", "CreateTrigStmt"))
     try:
         if b"\0" in step.sql:
             raise Blocked("NUL in SQL")
