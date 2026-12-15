@@ -13,6 +13,8 @@ from flask import Flask, g, request
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from services.saas_plans import SERVICE_PLANS
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -164,12 +166,15 @@ def create_app():
         from services.saas_subscriptions import initialize_subscription_database
         initialize_subscription_database(path)
 
-    plan = os.getenv("WMS_SERVICE_PLAN", "").strip()
-    if plan not in ("", "warehouse"):
+    plan_code = os.getenv("WMS_SERVICE_PLAN", "").strip()
+    plan = SERVICE_PLANS.get(plan_code)
+    if plan_code and plan is None:
         raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
-    if plan == "warehouse":
+    if plan is not None:
         try:
-            warehouse_limit = int(os.getenv("WMS_ACTIVE_WAREHOUSE_LIMIT", "1"))
+            warehouse_limit = int(os.getenv(
+                "WMS_ACTIVE_WAREHOUSE_LIMIT", str(plan.default_active_warehouse_limit)
+            ))
         except ValueError as exc:
             raise RuntimeError("WMS_ACTIVE_WAREHOUSE_LIMIT must be a positive integer") from exc
         if warehouse_limit < 1:
@@ -178,7 +183,7 @@ def create_app():
 
         @app.before_request
         def enforce_warehouse_plan():
-            if request.blueprint in {"dockd", "inbound", "polling", "pos", "snapshot"}:
+            if request.blueprint in plan.excluded_api_blueprints:
                 return {"error": "Integration API is not included in the warehouse plan",
                         "code": "feature_not_in_plan"}, 403
 

@@ -55,6 +55,21 @@ def console(tmp_path, monkeypatch):
     staff_engine.dispose()
 
 
+def test_subscription_plan_catalog_requires_operator(console):
+    client, operator, customer_admin = console
+    endpoint = "/api/admin/subscriptions/plans"
+    assert client.get(endpoint, headers=customer_admin).status_code == 403
+    response = client.get(endpoint, headers=operator)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.get_json() == {"plans": [{
+        "code": "warehouse",
+        "name": "WMS Kho",
+        "default_active_warehouse_limit": 1,
+        "excluded_api_blueprints": ["dockd", "inbound", "polling", "pos", "snapshot"],
+    }]}
+
+
 ENDPOINT = "/api/admin/tenant-environments"
 NEW_RECORD = {
     "tenant": "alpha", "company_name": "Alpha", "environment": "pilot", "status": "planned",

@@ -1,5 +1,6 @@
 """Subscription console endpoints using the existing staff session."""
 
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated, Literal
 
@@ -9,6 +10,7 @@ from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_vali
 from middleware.auth_middleware import require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
+from services.saas_plans import SERVICE_PLANS
 from services.saas_subscriptions import (
     can_manage_subscriptions,
     list_subscriptions,
@@ -32,6 +34,17 @@ class SaveSubscriptionRequest(BaseModel):
 @with_db
 def subscription_access():
     return jsonify({"allowed": can_manage_subscriptions()})
+
+
+@admin_bp.get("/subscriptions/plans")
+@require_auth
+@with_db
+def subscription_plans():
+    if not can_manage_subscriptions():
+        return jsonify({"error": "Permission denied"}), 403
+    response = jsonify({"plans": [asdict(plan) for plan in SERVICE_PLANS.values()]})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @admin_bp.get("/subscriptions")
