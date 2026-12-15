@@ -1,6 +1,8 @@
 services:
   api:
-    build: ./api
+    build:
+      context: .
+      dockerfile: api/Dockerfile
     env_file:
       - ${PILOT_ENV_FILE:?Set PILOT_ENV_FILE to the tenant runtime configuration}
     environment:
@@ -10,6 +12,12 @@ services:
       - "127.0.0.1:${PILOT_API_PORT:?Set a distinct API port}:5000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/api/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 30s
   admin:
     build: ./admin
     environment:

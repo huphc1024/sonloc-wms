@@ -13,7 +13,7 @@ from flask import Flask, g, request
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from services.saas_plans import SERVICE_PLANS
+from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
 
 load_dotenv()
 
@@ -154,6 +154,20 @@ def create_app():
 
     subscriptions_path = os.getenv("WMS_SAAS_DATABASE", "").strip()
     subscription_operators = os.getenv("WMS_SAAS_OPERATOR_IDS", "").split(",")
+    plan_code = os.getenv("WMS_SERVICE_PLAN", "").strip()
+    plan = SERVICE_PLANS.get(plan_code)
+    if plan_code and plan is None:
+        raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
+    if os.getenv("WMS_PILOT_MANAGED") == "1":
+        try:
+            validate_pilot_tenant(os.getenv("WMS_PILOT_TENANT", ""), database_url)
+        except ValueError as error:
+            raise RuntimeError(str(error)) from None
+        if subscriptions_path or any(value.strip() for value in subscription_operators):
+            raise RuntimeError("Managed tenant API cannot also run the shared SaaS operator console.")
+        if plan is None:
+            raise RuntimeError("Managed tenant API requires a supported service plan.")
+
     app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()
     if subscriptions_path:
         path = Path(subscriptions_path)
@@ -166,10 +180,6 @@ def create_app():
         from services.saas_subscriptions import initialize_subscription_database
         initialize_subscription_database(path)
 
-    plan_code = os.getenv("WMS_SERVICE_PLAN", "").strip()
-    plan = SERVICE_PLANS.get(plan_code)
-    if plan_code and plan is None:
-        raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
     if plan is not None:
         try:
             warehouse_limit = int(os.getenv(

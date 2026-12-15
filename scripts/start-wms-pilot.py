@@ -2,34 +2,25 @@
 
 import argparse
 from contextlib import closing
+import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import subprocess
 import sys
 
 from dotenv import dotenv_values
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import ArgumentError
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED = {"DATABASE_URL", "JWT_SECRET", "SENTRY_TOKEN_PEPPER", "SENTRY_ENCRYPTION_KEY", "FLASK_PORT"}
+REQUIRED = {"DATABASE_URL", "JWT_SECRET", "SENTRY_TOKEN_PEPPER", "SENTRY_ENCRYPTION_KEY"}
 
 
 def resolve_subscription(config, subscriptions_db):
     sys.path.insert(0, str(ROOT / "api"))
-    from services.saas_plans import SERVICE_PLANS
+    from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
 
     tenant = config.get("WMS_PILOT_TENANT") or ""
-    if not re.fullmatch(r"[a-z][a-z0-9_]{1,30}", tenant):
-        raise ValueError("Set WMS_PILOT_TENANT to the provisioned tenant code.")
-    try:
-        database = make_url(config["DATABASE_URL"])
-    except ArgumentError:
-        raise ValueError("Pilot DATABASE_URL is invalid.") from None
-    if database.get_backend_name() != "postgresql" or database.database != f"wms_pilot_{tenant}":
-        raise ValueError("Pilot database name does not match WMS_PILOT_TENANT.")
+    validate_pilot_tenant(tenant, config["DATABASE_URL"])
     if config.get("WMS_SAAS_DATABASE") or config.get("WMS_SAAS_OPERATOR_IDS"):
         raise ValueError("Managed tenant API cannot also run the shared SaaS operator console.")
 
@@ -49,18 +40,36 @@ def resolve_subscription(config, subscriptions_db):
     return tenant, plan, row[1]
 
 
+def start_compose(config_path, tenant, entitlements):
+    # Compose reads only the tenant env_file and these resolved entitlements.
+    overlay = {"services": {"api": {"environment": entitlements}}}
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() not in {"COMPOSE_ENV_FILES", "COMPOSE_REMOVE_ORPHANS"}}
+    env.update(COMPOSE_DISABLE_ENV_FILE="1", PILOT_ENV_FILE=str(config_path.resolve()))
+    try:
+        return subprocess.run(
+            ["docker", "compose", "-p", f"wms-{tenant}", "-f", str(ROOT / "docker-compose.pilot.yml"),
+             "-f", "-", "up", "--build", "--wait", "--wait-timeout", "120"],
+            cwd=ROOT, env=env, input=json.dumps(overlay), text=True, check=False,
+        ).returncode
+    except FileNotFoundError:
+        raise ValueError("Docker CLI is required to start the Compose pilot.") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("--subscriptions-db", type=Path, help="Read the tenant's plan from the operator SQLite registry.")
+    parser.add_argument("--compose", action="store_true", help="Apply the assigned plan and start the Docker Compose pilot.")
     parser.add_argument("--check-plan", action="store_true", help="Validate the assigned plan and exit without starting API.")
     args = parser.parse_args()
     if not args.config.is_file():
         parser.error("Pilot configuration file does not exist.")
-    if args.check_plan and args.subscriptions_db is None:
-        parser.error("--check-plan requires --subscriptions-db.")
+    if args.subscriptions_db is None and (args.check_plan or args.compose):
+        parser.error("--check-plan and --compose require --subscriptions-db.")
     config = dotenv_values(args.config, interpolate=False)
-    if any(not config.get(key) for key in REQUIRED):
+    required = REQUIRED if args.compose else REQUIRED | {"FLASK_PORT"}
+    if any(not config.get(key) for key in required):
         parser.error("Pilot configuration is incomplete.")
 
     if args.subscriptions_db is not None:
@@ -68,10 +77,12 @@ def main():
             tenant, plan, revision = resolve_subscription(config, args.subscriptions_db)
         except ValueError as error:
             parser.error(str(error))
-        config.update(
-            WMS_SERVICE_PLAN=plan.code,
-            WMS_ACTIVE_WAREHOUSE_LIMIT=str(plan.default_active_warehouse_limit),
-        )
+        entitlements = {
+            "WMS_PILOT_TENANT": tenant,
+            "WMS_PILOT_MANAGED": "1",
+            "WMS_SERVICE_PLAN": plan.code,
+            "WMS_ACTIVE_WAREHOUSE_LIMIT": str(plan.default_active_warehouse_limit),
+        }
         print(
             f"Tenant {tenant}: plan {plan.code}, subscription revision {revision}, "
             f"active warehouse limit {plan.default_active_warehouse_limit}.",
@@ -79,6 +90,12 @@ def main():
         )
         if args.check_plan:
             return 0
+        if args.compose:
+            try:
+                return start_compose(args.config, tenant, entitlements)
+            except ValueError as error:
+                parser.error(str(error))
+        config.update(entitlements)
 
     environment = {
         key: value for key, value in os.environ.items()

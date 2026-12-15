@@ -177,7 +177,21 @@ Hạn mức tính theo số kho đang hoạt động. API trả `warehouse_limit
 
 Trình khởi động đọc SQLite vận hành ở chế độ chỉ đọc, lấy đúng bản ghi thuê bao và áp gói cùng hạn mức mặc định từ danh mục. Với WMS Kho, hạn mức được đồng bộ là 1 kho hoạt động và năm nhóm API tích hợp bị chặn như mô tả trên. Khi chọn đồng bộ, giá trị hạn mức tĩnh trong cấu hình được thay bằng hạn mức của gói. Tiến trình API chỉ nhận cấu hình quyền của tenant. Nếu tệp SQLite không đọc được, mã tenant lệch, hoặc thuê bao chưa có gói hợp lệ, trình khởi động báo lỗi và dừng trước khi mở API. Bản sửa gói tiếp theo có hiệu lực sau khi khởi động lại.
 
-Môi trường khởi động theo cấu hình tĩnh, gồm Compose pilot, tiếp tục dùng `WMS_SERVICE_PLAN` và `WMS_ACTIVE_WAREHOUSE_LIMIT` trong tệp runtime riêng.
+### Đồng bộ gói cho Docker Compose
+
+Dùng Docker Compose v2 trên máy vận hành có quyền đọc SQLite thuê bao. Trong tệp riêng của container, đặt `WMS_PILOT_TENANT=alpha` và `DATABASE_URL` trỏ tới database `wms_pilot_alpha` qua địa chỉ mà container truy cập được.
+
+~~~powershell
+$env:PILOT_API_PORT = '5511'
+$env:PILOT_ADMIN_PORT = '5611'
+$env:PILOT_PORTAL_PORT = '5711'
+& .\api\.venv\Scripts\python.exe scripts/start-wms-pilot.py D:/wms-pilots/alpha/container.env --subscriptions-db D:/wms-operator/subscriptions.sqlite3 --compose --check-plan
+& .\api\.venv\Scripts\python.exe scripts/start-wms-pilot.py D:/wms-pilots/alpha/container.env --subscriptions-db D:/wms-operator/subscriptions.sqlite3 --compose
+~~~
+
+Lệnh dùng project `wms-alpha` theo mã tenant, áp gói qua cấu hình Compose trên máy vận hành và chờ API báo healthy. Container chỉ nhận mã tenant, mã gói và hạn mức từ lớp cấu hình bổ sung. SQLite thuê bao nằm trên máy vận hành. Nếu không đọc được gói, lệnh dừng trước khi gọi Docker và container đang chạy tiếp tục dùng cấu hình đã áp. Sau khi gán hoặc đổi gói, chạy lại lệnh để cập nhật container. Lệnh `docker compose restart` chỉ dùng lại cấu hình của container hiện tại.
+
+Các môi trường chạy trực tiếp tệp Compose cơ sở tiếp tục dùng `WMS_SERVICE_PLAN` và `WMS_ACTIVE_WAREHOUSE_LIMIT` trong tệp runtime riêng.
 
 ### Quản trị thuê bao trong Admin WMS
 

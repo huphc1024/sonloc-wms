@@ -5,6 +5,8 @@
 # builder -- slow on local builds and wasted bandwidth on `az acr build`.
 **/.git
 **/.gitignore
+**/.env
+**/.env.*
 **/.DS_Store
 **/__pycache__
 **/*.pyc
@@ -21,6 +23,7 @@ admin/
 mobile/
 proxy/
 tools/
+outputs/
 docs/
 .github/
 

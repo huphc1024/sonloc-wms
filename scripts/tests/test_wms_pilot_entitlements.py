@@ -2,9 +2,11 @@
 
 from contextlib import closing
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
 import sqlite3
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -112,3 +114,42 @@ def test_legacy_start_preserves_static_config(tmp_path, monkeypatch):
     assert launcher.main() == 0
     (_, call), = calls
     assert call["env"]["WMS_ACTIVE_WAREHOUSE_LIMIT"] == "9"
+
+
+def test_compose_start_passes_api_only_overlay_and_waits(tmp_path, registered, monkeypatch):
+    path = configuration(tmp_path)
+    path.write_text(path.read_text(encoding="utf-8").replace("FLASK_PORT=5511\n", ""), encoding="utf-8")
+    local_calls = launch(monkeypatch, path, "--subscriptions-db", registered, "--compose")
+    calls = []
+    monkeypatch.setattr(launcher.subprocess, "run", lambda command, **kwargs:
+                        calls.append((command, kwargs)) or SimpleNamespace(returncode=7))
+    monkeypatch.setenv("COMPOSE_ENV_FILES", "unrelated.env")
+
+    assert launcher.main() == 7
+    assert not local_calls
+    (command, kwargs), = calls
+    assert command == ["docker", "compose", "-p", "wms-alpha",
+                       "-f", str(SCRIPT.parents[1] / "docker-compose.pilot.yml"),
+                       "-f", "-", "up", "--build", "--wait", "--wait-timeout", "120"]
+    assert kwargs["env"]["PILOT_ENV_FILE"] == str(path.resolve())
+    assert kwargs["env"]["COMPOSE_DISABLE_ENV_FILE"] == "1"
+    assert "COMPOSE_ENV_FILES" not in kwargs["env"]
+    assert json.loads(kwargs["input"]) == {"services": {"api": {"environment": {
+        "WMS_PILOT_TENANT": "alpha", "WMS_PILOT_MANAGED": "1",
+        "WMS_SERVICE_PLAN": "warehouse", "WMS_ACTIVE_WAREHOUSE_LIMIT": "1",
+    }}}}
+
+
+def test_compose_unassigned_and_preview_never_call_docker(tmp_path, registered, monkeypatch):
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("Docker called before validating the plan or during plan preview")
+    monkeypatch.setattr(launcher.subprocess, "run", unexpected_call)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(configuration(tmp_path, tenant="beta")),
+                                      "--subscriptions-db", str(registered), "--compose"])
+    with pytest.raises(SystemExit) as error:
+        launcher.main()
+    assert error.value.code == 2
+
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(configuration(tmp_path)),
+                                      "--subscriptions-db", str(registered), "--compose", "--check-plan"])
+    assert launcher.main() == 0

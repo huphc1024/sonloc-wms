@@ -1,6 +1,10 @@
 """Supported WMS service plans and their runtime limits."""
 
 from dataclasses import dataclass
+import re
+
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 @dataclass(frozen=True)
@@ -19,3 +23,15 @@ SERVICE_PLANS = {
         excluded_api_blueprints=("dockd", "inbound", "polling", "pos", "snapshot"),
     ),
 }
+
+
+def validate_pilot_tenant(tenant, database_url):
+    """Keep a managed entitlement tied to its provisioned PostgreSQL database."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,30}", tenant):
+        raise ValueError("Set WMS_PILOT_TENANT to the provisioned tenant code.")
+    try:
+        database = make_url(database_url)
+    except ArgumentError:
+        raise ValueError("Pilot DATABASE_URL is invalid.") from None
+    if database.get_backend_name() != "postgresql" or database.database != f"wms_pilot_{tenant}":
+        raise ValueError("Pilot database name does not match WMS_PILOT_TENANT.")

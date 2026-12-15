@@ -55,6 +55,25 @@ def console(tmp_path, monkeypatch):
     staff_engine.dispose()
 
 
+@pytest.mark.parametrize(("database", "plan", "operator_db", "message"), [
+    ("wms_pilot_beta", "warehouse", "", "does not match WMS_PILOT_TENANT"),
+    ("wms_pilot_alpha", "", "", "requires a supported service plan"),
+    ("wms_pilot_alpha", "warehouse", "operator.sqlite3", "cannot also run the shared SaaS operator console"),
+])
+def test_managed_api_rejects_mismatched_or_incomplete_configuration(monkeypatch, database, plan, operator_db, message):
+    from app import create_app
+
+    monkeypatch.setenv("DATABASE_URL", f"postgresql://127.0.0.1/{database}")
+    monkeypatch.setenv("WMS_PILOT_MANAGED", "1")
+    monkeypatch.setenv("WMS_PILOT_TENANT", "alpha")
+    monkeypatch.setenv("WMS_SERVICE_PLAN", plan)
+    monkeypatch.setenv("WMS_SAAS_DATABASE", operator_db)
+    monkeypatch.delenv("WMS_SAAS_OPERATOR_IDS", raising=False)
+
+    with pytest.raises(RuntimeError, match=message):
+        create_app()
+
+
 def test_subscription_plan_catalog_requires_operator(console):
     client, operator, customer_admin = console
     endpoint = "/api/admin/subscriptions/plans"
