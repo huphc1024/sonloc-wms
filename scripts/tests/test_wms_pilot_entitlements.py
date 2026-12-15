@@ -153,3 +153,42 @@ def test_compose_unassigned_and_preview_never_call_docker(tmp_path, registered, 
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(configuration(tmp_path)),
                                       "--subscriptions-db", str(registered), "--compose", "--check-plan"])
     assert launcher.main() == 0
+
+
+@pytest.mark.parametrize(("observed", "returncode", "message"), [
+    ("expected", 0, "matches the assigned plan"),
+    ("drift", 0, "WMS_ACTIVE_WAREHOUSE_LIMIT"),
+    ("invalid", 0, "invalid plan report"),
+    ("unavailable", 1, "running and healthy"),
+])
+def test_compose_verification_is_read_only(tmp_path, registered, monkeypatch, capsys,
+                                         observed, returncode, message):
+    env_file = configuration(tmp_path)
+    launch(monkeypatch, env_file, "--subscriptions-db", registered, "--compose", "--verify-plan")
+    expected = {"WMS_PILOT_TENANT": "alpha", "WMS_PILOT_MANAGED": "1",
+                "WMS_SERVICE_PLAN": "warehouse", "WMS_ACTIVE_WAREHOUSE_LIMIT": "1"}
+    responses = {"expected": json.dumps(expected),
+                 "drift": json.dumps({**expected, "WMS_ACTIVE_WAREHOUSE_LIMIT": "9"}),
+                 "invalid": "{}",
+                 "unavailable": ""}
+
+    def inspect(command, **kwargs):
+        assert command == [
+            "docker", "compose", "-p", "wms-alpha", "-f",
+            str(SCRIPT.parents[1] / "docker-compose.pilot.yml"),
+            "exec", "-T", "api", "python", "-c", command[11], *expected,
+        ]
+        assert "/api/health" in command[11]
+        assert "input" not in kwargs and kwargs["timeout"] == 20
+        assert kwargs["env"]["PILOT_ENV_FILE"] == str(env_file.resolve())
+        return SimpleNamespace(stdout=responses[observed], returncode=returncode)
+
+    monkeypatch.setattr(launcher.subprocess, "run", inspect)
+    if observed == "expected":
+        assert launcher.main() == 0
+        assert message in capsys.readouterr().out
+    else:
+        with pytest.raises(SystemExit) as error:
+            launcher.main()
+        assert error.value.code == 2
+        assert message in capsys.readouterr().err

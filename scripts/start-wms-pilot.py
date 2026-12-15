@@ -40,20 +40,53 @@ def resolve_subscription(config, subscriptions_db):
     return tenant, plan, row[1]
 
 
-def start_compose(config_path, tenant, entitlements):
-    # Compose reads only the tenant env_file and these resolved entitlements.
-    overlay = {"services": {"api": {"environment": entitlements}}}
+def compose_target(config_path, tenant):
+    command = ["docker", "compose", "-p", f"wms-{tenant}", "-f", str(ROOT / "docker-compose.pilot.yml")]
     env = {key: value for key, value in os.environ.items()
            if key.upper() not in {"COMPOSE_ENV_FILES", "COMPOSE_REMOVE_ORPHANS"}}
     env.update(COMPOSE_DISABLE_ENV_FILE="1", PILOT_ENV_FILE=str(config_path.resolve()))
+    return command, env
+
+
+def start_compose(config_path, tenant, entitlements):
+    command, env = compose_target(config_path, tenant)
+    overlay = {"services": {"api": {"environment": entitlements}}}
+    return subprocess.run(
+        [*command, "-f", "-", "up", "--build", "--wait", "--wait-timeout", "120"],
+        cwd=ROOT, env=env, input=json.dumps(overlay), text=True, check=False,
+    ).returncode
+
+
+def verify_compose_plan(config_path, tenant, entitlements):
+    command, env = compose_target(config_path, tenant)
+    probe = (
+        "import json, os, sys; from urllib.request import urlopen; "
+        "urlopen('http://127.0.0.1:5000/api/health', timeout=3).close(); "
+        "print(json.dumps({key: os.environ.get(key) for key in sys.argv[1:]}))"
+    )
     try:
-        return subprocess.run(
-            ["docker", "compose", "-p", f"wms-{tenant}", "-f", str(ROOT / "docker-compose.pilot.yml"),
-             "-f", "-", "up", "--build", "--wait", "--wait-timeout", "120"],
-            cwd=ROOT, env=env, input=json.dumps(overlay), text=True, check=False,
-        ).returncode
-    except FileNotFoundError:
-        raise ValueError("Docker CLI is required to start the Compose pilot.") from None
+        result = subprocess.run(
+            [*command, "exec", "-T", "api", "python", "-c", probe, *entitlements],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=20, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError("Timed out checking the Compose tenant API.") from None
+    if result.returncode:
+        raise ValueError("Cannot verify the Compose tenant API. Check that the API is running and healthy.")
+    try:
+        active = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Compose tenant API returned an invalid plan report.") from None
+    if not isinstance(active, dict) or set(active) != set(entitlements):
+        raise ValueError("Compose tenant API returned an invalid plan report.")
+    differences = [key for key, value in entitlements.items() if active[key] != value]
+    if differences:
+        raise ValueError(
+            "Running Compose API differs from the assigned plan ("
+            + ", ".join(differences) + "). Run again without --verify-plan to synchronize."
+        )
+    print(f"Verified: running Compose API for {tenant} matches the assigned plan.", flush=True)
+    return 0
 
 
 def main():
@@ -61,10 +94,14 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("--subscriptions-db", type=Path, help="Read the tenant's plan from the operator SQLite registry.")
     parser.add_argument("--compose", action="store_true", help="Apply the assigned plan and start the Docker Compose pilot.")
-    parser.add_argument("--check-plan", action="store_true", help="Validate the assigned plan and exit without starting API.")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-plan", action="store_true", help="Validate the assigned plan and exit without starting API.")
+    checks.add_argument("--verify-plan", action="store_true", help="Check the running Compose API without restarting it.")
     args = parser.parse_args()
     if not args.config.is_file():
         parser.error("Pilot configuration file does not exist.")
+    if args.verify_plan and not args.compose:
+        parser.error("--verify-plan requires --compose.")
     if args.subscriptions_db is None and (args.check_plan or args.compose):
         parser.error("--check-plan and --compose require --subscriptions-db.")
     config = dotenv_values(args.config, interpolate=False)
@@ -92,7 +129,11 @@ def main():
             return 0
         if args.compose:
             try:
+                if args.verify_plan:
+                    return verify_compose_plan(args.config, tenant, entitlements)
                 return start_compose(args.config, tenant, entitlements)
+            except FileNotFoundError:
+                parser.error("Docker CLI is required for the Compose pilot.")
             except ValueError as error:
                 parser.error(str(error))
         config.update(entitlements)
