@@ -3,6 +3,7 @@ import { useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 import { BRAND_NAME, BRAND_TAGLINE } from '../brand.js';
+import tpFlowMark from '../tp-flow-mark.svg';
 
 export default function Login() {
   const { user, login } = useAuth();
@@ -57,17 +58,7 @@ export default function Login() {
       <div className="login-card">
         <div className="login-logo">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <svg width="24" height="24" viewBox="0 0 32 32">
-              <rect x="1" y="1" width="30" height="30" rx="5" fill="#8e2715"/>
-              <rect x="7" y="6" width="7.5" height="20" rx="1.5" fill="none" stroke="#FCF4E3" strokeWidth="1.6"/>
-              <rect x="17.5" y="6" width="7.5" height="20" rx="1.5" fill="none" stroke="#FCF4E3" strokeWidth="1.6"/>
-              <line x1="8.5" y1="12" x2="13" y2="12" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-              <line x1="8.5" y1="16" x2="13" y2="16" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-              <line x1="8.5" y1="20" x2="13" y2="20" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-              <line x1="19" y1="12" x2="23.5" y2="12" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-              <line x1="19" y1="16" x2="23.5" y2="16" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-              <line x1="19" y1="20" x2="23.5" y2="20" stroke="#FCF4E3" strokeWidth="1" opacity="0.4"/>
-            </svg>
+            <img src={tpFlowMark} width="24" height="24" alt="" />
             {BRAND_NAME}
           </span>
           <div className="topbar-lang" role="group" aria-label={t('lang.label')}>

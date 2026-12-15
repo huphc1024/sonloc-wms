@@ -6,6 +6,9 @@ export const en = {
   'vehicleMovements.checkIn': 'Check a vehicle in',
   'vehicleMovements.checkInTitle': 'Check a vehicle in at the gate',
   'vehicleMovements.complete': 'Complete',
+  'vehicleMovements.completeFailed': 'Could not complete the gate session. Please try again.',
+  'vehicleMovements.completeSession': 'Complete session',
+  'vehicleMovements.completeSuccess': 'Session completed for {plate}.',
   'vehicleMovements.completedAt': 'Completed at',
   'vehicleMovements.driver': 'Driver',
   'vehicleMovements.idPlaceholder': 'Numeric ID in the system',
@@ -28,9 +31,12 @@ export const en = {
 };
 
 export const vi = {
-  'vehicleMovements.checkIn': 'Check-in xe',
-  'vehicleMovements.checkInTitle': 'Check-in xe tại cổng',
+  'vehicleMovements.checkIn': 'Ghi nhận xe',
+  'vehicleMovements.checkInTitle': 'Ghi nhận xe vào cổng',
   'vehicleMovements.complete': 'Hoàn tất',
+  'vehicleMovements.completeFailed': 'Không hoàn tất được phiên cổng. Vui lòng thử lại.',
+  'vehicleMovements.completeSession': 'Hoàn tất phiên',
+  'vehicleMovements.completeSuccess': 'Đã hoàn tất phiên {plate}.',
   'vehicleMovements.completedAt': 'Giờ hoàn tất',
   'vehicleMovements.driver': 'Tài xế',
   'vehicleMovements.idPlaceholder': 'ID số trên hệ thống',

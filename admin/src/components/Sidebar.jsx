@@ -224,18 +224,9 @@ export default function Sidebar() {
                   toggleGroup(group.labelKey);
                 }
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
             >
               <span>{t(group.labelKey)}</span>
-              <span style={{ fontSize: 10, opacity: 0.7 }} aria-hidden>
-                {isCollapsed ? '▸' : '▾'}
-              </span>
+              <span className="sidebar-group-caret" aria-hidden>▾</span>
             </div>
             {!isCollapsed && group.items.map((item) => (
               <NavLink
