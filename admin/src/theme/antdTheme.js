@@ -10,11 +10,8 @@ import { theme as antdAlgorithms } from 'antd';
  * pair that drifts -- so a test reads the tokens back out of App.css and
  * fails if the two ever disagree.
  *
- * The accent is copper, and it is a different copper per mode on purpose:
- * light mode needs a darker one to carry white button text at 4.5:1,
- * dark mode can use the lighter one because it sits on a dark panel. In
- * dark mode the label on an accent fill goes dark rather than white, for
- * the same reason.
+ * Light mode uses the TP Flow blue with white button text. Dark mode
+ * uses its existing lighter accent with dark button text.
  *
  * Per-component overrides belong in `components` below, never as inline
  * styles on a page: inline styles are what this migration exists to
@@ -22,20 +19,20 @@ import { theme as antdAlgorithms } from 'antd';
  */
 
 export const LIGHT = {
-  accent: '#9C5718',
-  accentHover: '#8F4F18',
+  accent: '#1766B2',
+  accentHover: '#12518F',
   onAccent: '#FFFFFF',
   copper: '#C4722A',
-  bg: '#F6F6F5',
+  bg: '#F2F8FD',
   panel: '#FFFFFF',
-  surface: '#F1F1EF',
-  text: '#1C1B19',
-  textSecondary: '#6E6B66',
-  textTertiary: '#9C9892',
-  border: '#E3E2DF',
-  borderDark: '#CFCDC8',
+  surface: '#EAF3FC',
+  text: '#10243B',
+  textSecondary: '#475B73',
+  textTertiary: '#6A7E94',
+  border: '#D5E0EB',
+  borderDark: '#A7BDD3',
   success: '#1F6F3C',
-  warning: '#806316',
+  warning: '#775911',
   danger: '#8E2715',
   info: '#1E5F8A',
 };

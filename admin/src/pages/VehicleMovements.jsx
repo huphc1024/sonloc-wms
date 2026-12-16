@@ -25,6 +25,19 @@ function formatReference(row) {
   return row.reference_type ? `${row.reference_type} ${row.reference_number || `#${row.reference_id}`}` : '—';
 }
 
+function VehicleStatus({ status }) {
+  const { t } = useLocale();
+  return (
+    <span className={`vehicle-status vehicle-status--${String(status).toLowerCase()}`}>
+      {status ? t(`status.${status}`, status) : '—'}
+    </span>
+  );
+}
+
+function canComplete(row) {
+  return row?.status === 'CHECKED_IN' || row?.status === 'IN_PROGRESS';
+}
+
 export default function VehicleMovements() {
   const { t } = useLocale();
   const { warehouseId } = useWarehouse();
@@ -34,6 +47,8 @@ export default function VehicleMovements() {
   const [form, setForm] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [completingId, setCompletingId] = useState(null);
+  const [completion, setCompletion] = useState(null);
   const [statusFilter, setStatusFilter] = useState('');
 
   const queryKey = warehouseId ? `${warehouseId}:${statusFilter}` : '';
@@ -99,16 +114,34 @@ export default function VehicleMovements() {
   }
 
   async function completeMovement(row) {
-    setBusy(true);
+    if (busy || completingId !== null || !canComplete(row)) return;
+    setCompletingId(row.movement_id);
+    setCompletion(null);
     setError('');
-    const res = await api.post(`/admin/vehicle-movements/${row.movement_id}/complete`, {});
-    setBusy(false);
-    if (!res?.ok) {
-      const data = await res?.json().catch(() => ({}));
-      setError(data?.error || 'Không hoàn tất được phiên cổng');
-      return;
+    try {
+      const res = await api.post(`/admin/vehicle-movements/${row.movement_id}/complete`, {});
+      if (!res?.ok) {
+        const data = await res?.json().catch(() => ({}));
+        setError(data?.error || t('vehicleMovements.completeFailed'));
+        return;
+      }
+      setList((current) => {
+        if (!current?.rows || !current.key.startsWith(`${warehouseId}:`)) return current;
+        const filter = current.key.slice(String(warehouseId).length + 1);
+        const rows = filter && filter !== 'COMPLETED'
+          ? current.rows.filter((entry) => entry.movement_id !== row.movement_id)
+          : current.rows.map((entry) => entry.movement_id === row.movement_id
+            ? { ...entry, status: 'COMPLETED' }
+            : entry);
+        return { ...current, rows };
+      });
+      setCompletion({ warehouseId, plate: row.vehicle_plate });
+      refresh();
+    } catch {
+      setError(t('vehicleMovements.completeFailed'));
+    } finally {
+      setCompletingId(null);
     }
-    refresh();
   }
 
   const columns = [
@@ -135,27 +168,25 @@ export default function VehicleMovements() {
       label: 'PO / SO',
       render: formatReference,
     },
-    { key: 'pallet_code', labelKey: 'warehouseSimulation.pallet', render: (row) => row.pallet_code || '—' },
+    { key: 'pallet_code', labelKey: 'warehouseSimulation.palletCode', render: (row) => row.pallet_code || '—' },
     {
       key: 'status',
       labelKey: 'common.status',
-      render: (row) => (
-        <span className={`status-tag status-${String(row.status).toLowerCase()}`}>{row.status}</span>
-      ),
+      render: (row) => <VehicleStatus status={row.status} />,
     },
     {
       key: 'actions',
       label: '',
       render: (row) => (
-        (row.status === 'CHECKED_IN' || row.status === 'IN_PROGRESS')
+        canComplete(row)
           ? (
             <button
               type="button"
               className="btn btn-sm"
-              disabled={busy}
+              disabled={busy || completingId !== null}
               onClick={() => completeMovement(row)}
             >
-              {t('vehicleMovements.complete')}
+              {completingId === row.movement_id ? t('common.saving') : t('vehicleMovements.complete')}
             </button>
           )
           : null
@@ -164,7 +195,7 @@ export default function VehicleMovements() {
   ];
 
   return (
-    <div>
+    <div className="vehicle-movements-page">
       <PageHeader title={t('nav.vehicleMovements')}>
         <select
           className="form-input"
@@ -181,8 +212,10 @@ export default function VehicleMovements() {
         <button
           type="button"
           className="btn btn-primary"
+          disabled={completingId !== null}
           onClick={() => {
             setError('');
+            setCompletion(null);
             setForm({
               ...EMPTY,
               reference_type: 'PO',
@@ -196,10 +229,17 @@ export default function VehicleMovements() {
       {!warehouseId && (
         <div className="alert alert-info">{t('vehicleMovements.pickWarehouse')}</div>
       )}
-      {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}
+      {error && <div className="alert alert-error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+      <div role="status">
+        {completion && completion.warehouseId === warehouseId && (
+          <p className="vehicle-completion-message">
+            {t('vehicleMovements.completeSuccess', { plate: completion.plate })}
+          </p>
+        )}
+      </div>
 
       {warehouseId && (
-        <div className="vehicle-workspace">
+        <div className={selected ? 'vehicle-workspace vehicle-workspace--with-details' : 'vehicle-workspace'}>
           <div className="vehicle-session-list" aria-busy={!currentList}>
             {!currentList && <p role="status">{t('common.loading')}</p>}
             {currentList?.failed && (
@@ -217,14 +257,29 @@ export default function VehicleMovements() {
                 <strong className="mono">{selected.vehicle_plate}</strong>
               </header>
               <dl>
-                <dt>{t('common.status')}</dt><dd>{t(`status.${selected.status}`)}</dd>
+                <dt>{t('common.status')}</dt>
+                <dd><VehicleStatus status={selected.status} /></dd>
                 <dt>{t('vehicleMovements.driver')}</dt><dd>{selected.driver_name || '—'}</dd>
                 <dt>PO / SO</dt><dd>{formatReference(selected)}</dd>
                 <dt>{t('vehicleMovements.time')}</dt><dd>{formatTimestamp(selected.recorded_at)}</dd>
                 <dt>{t('vehicleMovements.completedAt')}</dt><dd>{formatTimestamp(selected.completed_at)}</dd>
-                <dt>{t('warehouseSimulation.pallet')}</dt><dd>{selected.pallet_code || '—'}</dd>
+                <dt>{t('warehouseSimulation.palletCode')}</dt><dd>{selected.pallet_code || '—'}</dd>
                 <dt>{t('common.notes')}</dt><dd>{selected.notes || '—'}</dd>
               </dl>
+              {canComplete(selected) && (
+                <footer className="vehicle-session-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || completingId !== null}
+                    onClick={() => completeMovement(selected)}
+                  >
+                    {completingId === selected.movement_id
+                      ? t('common.saving')
+                      : t('vehicleMovements.completeSession')}
+                  </button>
+                </footer>
+              )}
             </aside>
           )}
         </div>
