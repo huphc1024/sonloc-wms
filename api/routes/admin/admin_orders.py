@@ -3,6 +3,7 @@
 import math
 import uuid
 from datetime import date, datetime, time, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
 from flask import g, jsonify, request
@@ -1125,6 +1126,7 @@ def get_sales_order(so_id):
                    shipped_at, created_by,
                    (shipped_at AT TIME ZONE :company_tz)::date AS shipped_date_local,
                    order_total, customer_shipping_paid, memo,
+                   goods_subtotal, sales_discount_percent, sales_discount_amount, sales_currency,
                    source_system,
                    order_origin,
                    carrier, tracking_number,
@@ -1199,6 +1201,10 @@ def get_sales_order(so_id):
             # distinct (not provided vs explicitly zero). Decimal
             # serialised as string so the JSON does not lose precision.
             "order_total": str(so.order_total) if so.order_total is not None else None,
+            "goods_subtotal": str(so.goods_subtotal) if so.goods_subtotal is not None else None,
+            "sales_discount_percent": str(so.sales_discount_percent) if so.sales_discount_percent is not None else None,
+            "sales_discount_amount": str(so.sales_discount_amount) if so.sales_discount_amount is not None else None,
+            "sales_currency": so.sales_currency,
             "customer_shipping_paid": (
                 str(so.customer_shipping_paid)
                 if so.customer_shipping_paid is not None else None
@@ -1559,12 +1565,16 @@ def mark_sales_orders_printed(validated):
 @with_db
 def list_sales_order_customers():
     rows = g.db.execute(text("""
-        SELECT canonical_id, customer_code, customer_name FROM customers
-         WHERE is_active IS TRUE ORDER BY customer_name, customer_code, canonical_id
+        SELECT c.canonical_id, c.customer_code, c.customer_name, c.default_currency,
+               COALESCE(c.sales_discount_percent, dg.discount_percent, 0) AS discount_percent
+        FROM customers c
+        LEFT JOIN customer_discount_groups dg ON dg.discount_group_id = c.discount_group_id
+        WHERE c.is_active IS TRUE ORDER BY c.customer_name, c.customer_code, c.canonical_id
     """)).fetchall()
     return jsonify({"customers": [
         {"customer_id": str(row.canonical_id), "customer_code": row.customer_code,
-         "customer_name": row.customer_name} for row in rows
+         "customer_name": row.customer_name, "currency": row.default_currency or "VND",
+         "discount_percent": str(row.discount_percent)} for row in rows
     ]})
 
 
@@ -1584,8 +1594,11 @@ def create_sales_order(validated):
     customer = None
     if customer_ref:
         customer = g.db.execute(text("""
-            SELECT customer_code, customer_name FROM customers
-             WHERE canonical_id = :cid AND is_active IS TRUE
+            SELECT c.customer_code, c.customer_name, c.default_currency,
+                   COALESCE(c.sales_discount_percent, dg.discount_percent, 0) AS discount_percent
+            FROM customers c
+            LEFT JOIN customer_discount_groups dg ON dg.discount_group_id = c.discount_group_id
+            WHERE c.canonical_id = :cid AND c.is_active IS TRUE
         """), {"cid": customer_ref}).fetchone()
         if not customer:
             return jsonify({"error": "Customer not found"}), 400
@@ -1598,10 +1611,26 @@ def create_sales_order(validated):
         if customer_ref and str(item.owner_customer_id) != customer_ref:
             return jsonify({"error": f"Item {line['item_id']} does not belong to the selected customer"}), 400
 
+    subtotal = validated.goods_subtotal
+    discount_percent = discount_amount = order_total = currency = None
+    if subtotal is not None:
+        currency = (customer.default_currency if customer else None) or "VND"
+        discount_percent = customer.discount_percent if customer else Decimal(0)
+        discount_amount = (subtotal * discount_percent / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        order_total = subtotal - discount_amount
+
     result = g.db.execute(
         text("""
-            INSERT INTO sales_orders (so_number, so_barcode, customer_ref, customer_id, customer_name, customer_phone, customer_email, customer_address, warehouse_id, ship_method, ship_address, ship_by_date, memo, order_origin, order_date, created_by, status, external_id)
-            VALUES (:sn, :sb, :customer_ref, :customer_code, :cust, :phone, :cemail, :caddr, :wid, :ship, :addr, :ship_by, :memo, :origin, NOW(), :created_by, :status, :ext_id)
+            INSERT INTO sales_orders (
+                so_number, so_barcode, customer_ref, customer_id, customer_name, customer_phone,
+                customer_email, customer_address, warehouse_id, ship_method, ship_address, ship_by_date,
+                memo, order_origin, order_date, created_by, status, external_id,
+                goods_subtotal, sales_discount_percent, sales_discount_amount, sales_currency, order_total
+            ) VALUES (
+                :sn, :sb, :customer_ref, :customer_code, :cust, :phone, :cemail, :caddr, :wid,
+                :ship, :addr, :ship_by, :memo, :origin, NOW(), :created_by, :status, :ext_id,
+                :subtotal, :discount_percent, :discount_amount, :currency, :order_total
+            )
             RETURNING so_id
         """),
         {
@@ -1619,6 +1648,11 @@ def create_sales_order(validated):
             "created_by": g.current_user["username"],
             "status": SO_OPEN,
             "ext_id": str(uuid.uuid4()),
+            "subtotal": subtotal,
+            "discount_percent": discount_percent,
+            "discount_amount": discount_amount,
+            "currency": currency,
+            "order_total": order_total,
         },
     )
     so_id = result.fetchone()[0]

@@ -64,6 +64,7 @@ describe('CSV import templates', () => {
     expect(cols).toContain('sku');
     expect(cols).toContain('quantity');
     expect(cols).toContain('customer');
+    expect(cols).toContain('customer_code');
     expect(cols).toContain('customer_address');
   });
 

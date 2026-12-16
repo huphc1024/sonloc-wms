@@ -91,7 +91,8 @@ def order_detail(so_number):
         text(f"""
             SELECT so.so_id, so.so_number, so.status, so.order_date,
                    so.ship_by_date, so.ship_method, so.ship_address,
-                   so.memo, so.order_origin, w.warehouse_code
+                   so.memo, so.order_origin, w.warehouse_code,
+                   so.goods_subtotal, so.sales_discount_percent, so.sales_discount_amount, so.sales_currency, so.order_total
             FROM sales_orders so
             JOIN warehouses w ON w.warehouse_id = so.warehouse_id
             WHERE so.so_number = :so_number
@@ -101,6 +102,16 @@ def order_detail(so_number):
     ).fetchone()
     if not header:
         return jsonify({"error": "Order not found"}), 404
+
+    pricing = None
+    if header.goods_subtotal is not None:
+        pricing = {
+            "goods_subtotal": str(header.goods_subtotal),
+            "discount_percent": str(header.sales_discount_percent),
+            "discount_amount": str(header.sales_discount_amount),
+            "goods_total": str(header.order_total),
+            "currency": header.sales_currency,
+        }
 
     lines = g.db.execute(
         text("""
@@ -124,6 +135,7 @@ def order_detail(so_number):
         "memo": header.memo,
         "order_origin": header.order_origin,
         "warehouse_code": header.warehouse_code,
+        "pricing": pricing,
         "lines": [{
             "line_number": r.line_number,
             "sku": r.sku,

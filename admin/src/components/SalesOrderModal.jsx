@@ -1140,8 +1140,16 @@ export default function SalesOrderModal({ soId, mode = 'view', onClose, onChange
               {/* v1.8.0 (#282) per-order cost fields. order_total +
                   customer_shipping_paid arrive as strings on the wire to
                   preserve Decimal precision; render literal. */}
-              <span className="detail-label">{t('salesOrders.orderTotal')}</span>
-              <span className="mono"><NullableValue value={selectedSO.order_total != null ? `$${selectedSO.order_total}` : null} /></span>
+              {selectedSO.goods_subtotal != null && <>
+                <span className="detail-label">{t('salesOrders.goodsSubtotal')}</span>
+                <span className="mono">{selectedSO.goods_subtotal} {selectedSO.sales_currency}</span>
+                <span className="detail-label">{t('salesOrders.customerDiscountRate')} {selectedSO.sales_discount_percent}%</span>
+                <span className="mono">{selectedSO.sales_discount_amount} {selectedSO.sales_currency}</span>
+              </>}
+              <span className="detail-label">{t(selectedSO.sales_currency ? 'salesOrders.discountedGoodsTotal' : 'salesOrders.orderTotal')}</span>
+              <span className="mono"><NullableValue value={selectedSO.sales_currency
+                ? `${selectedSO.order_total} ${selectedSO.sales_currency}`
+                : selectedSO.order_total != null ? `$${selectedSO.order_total}` : null} /></span>
               {/* so-refinement: tracking # in the right column directly
                   under Ship Method. */}
               <span className="detail-label">{t('salesOrders.tracking')}</span>

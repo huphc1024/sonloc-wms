@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "3d3492db81eeed0a890b07efd0eb46cb262dca109ca43a5d8d7d8a27aa5b0159"
+    "sha256": "648fc6e5dccd321dc0ff8f0de71d4d804beed415bee0aa9d01257f2dec9ea8fb"
   },
   "migrations": [
     {
@@ -453,6 +453,16 @@
       "id": 97,
       "filename": "097_ai_feedback.sql",
       "sha256": "fb9a79f3d35aa17f785f80180b186cba7b194c9a29bacd3c55696758c37ad934"
+    },
+    {
+      "id": 98,
+      "filename": "098_customer_discounts.sql",
+      "sha256": "80d3b3e979534a8dce4c9fd09daf863811e14effc87f98991b4c1a1f722b72e5"
+    },
+    {
+      "id": 99,
+      "filename": "099_sales_order_discount_snapshot.sql",
+      "sha256": "21e638551038d4128e9e11026e2883e9e9b3c71abedf52682c5842d4cf59fab2"
     }
   ]
 }

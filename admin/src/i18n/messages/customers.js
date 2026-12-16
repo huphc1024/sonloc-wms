@@ -7,6 +7,18 @@
  */
 
 export const en = {
+  'customers.addDiscountGroup': 'Add discount group',
+  'customers.customerDiscount': 'Customer discount (%)',
+  'customers.discountGroup': 'Discount group',
+  'customers.discountGroupDuplicate': 'This group name is already in use',
+  'customers.discountGroupName': 'Group name',
+  'customers.discountGroupSaveFailed': 'Could not save the discount group',
+  'customers.discountGroups': 'Discount groups',
+  'customers.discountHint': 'Leave blank to use the group rate. Enter 0 to give this customer no discount.',
+  'customers.editDiscountGroup': 'Update discount group',
+  'customers.effectiveDiscount': 'Applied discount',
+  'customers.groupDiscount': 'Group discount (%)',
+  'customers.noDiscountGroup': 'No group',
   'customers.addCustomer': 'Add customer',
   'customers.allWarehouses': 'All warehouses',
   'customers.autoIfBlank': 'Generated if left blank',
@@ -58,6 +70,18 @@ export const en = {
 };
 
 export const vi = {
+  'customers.addDiscountGroup': 'Thêm nhóm chiết khấu',
+  'customers.customerDiscount': 'Chiết khấu riêng (%)',
+  'customers.discountGroup': 'Nhóm chiết khấu',
+  'customers.discountGroupDuplicate': 'Tên nhóm này đã được sử dụng',
+  'customers.discountGroupName': 'Tên nhóm',
+  'customers.discountGroupSaveFailed': 'Không lưu được nhóm chiết khấu',
+  'customers.discountGroups': 'Nhóm chiết khấu',
+  'customers.discountHint': 'Để trống để dùng mức của nhóm. Nhập 0 nếu khách này không được chiết khấu.',
+  'customers.editDiscountGroup': 'Cập nhật nhóm chiết khấu',
+  'customers.effectiveDiscount': 'Mức chiết khấu',
+  'customers.groupDiscount': 'Chiết khấu nhóm (%)',
+  'customers.noDiscountGroup': 'Không thuộc nhóm',
   'customers.addCustomer': 'Thêm khách hàng',
   'customers.allWarehouses': 'Tất cả kho',
   'customers.autoIfBlank': 'Tự sinh nếu bỏ trống',

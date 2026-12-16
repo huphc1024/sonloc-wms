@@ -4,6 +4,7 @@ import re
 
 from flask import g, jsonify, make_response, render_template, request
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from middleware.auth_middleware import require_admin_or_page_permission, require_auth
 from middleware.db import with_db
@@ -11,6 +12,7 @@ from routes.admin import admin_bp
 from schemas.customers import (
     CreateContractRequest,
     CreateCustomerRequest,
+    CustomerDiscountGroupRequest,
     UpdateContractRequest,
     UpdateCustomerRequest,
 )
@@ -45,9 +47,85 @@ def _customer_dict(row):
         "default_currency": row.default_currency,
         "notes": row.notes,
         "is_active": bool(row.is_active),
+        "discount_group_id": row.discount_group_id,
+        "discount_group_name": row.discount_group_name,
+        "sales_discount_percent": (
+            float(row.sales_discount_percent) if row.sales_discount_percent is not None else None
+        ),
+        "effective_sales_discount_percent": float(row.effective_sales_discount_percent),
         "contract_count": int(getattr(row, "contract_count", 0) or 0),
         "unbilled_amount": float(getattr(row, "unbilled_amount", 0) or 0),
     }
+
+
+def _discount_group_dict(row):
+    return {
+        "discount_group_id": row.discount_group_id,
+        "name": row.name,
+        "discount_percent": float(row.discount_percent),
+    }
+
+
+def _discount_group_exists(group_id):
+    return group_id is None or g.db.execute(text("""
+        SELECT 1 FROM customer_discount_groups WHERE discount_group_id = :id
+    """), {"id": group_id}).scalar() is not None
+
+
+@admin_bp.route("/customer-discount-groups", methods=["GET"])
+@require_auth
+@require_admin_or_page_permission("billing")
+@with_db
+def list_customer_discount_groups():
+    rows = g.db.execute(text("""
+        SELECT discount_group_id, name, discount_percent
+        FROM customer_discount_groups
+        ORDER BY lower(name), discount_group_id
+    """)).fetchall()
+    return jsonify({"groups": [_discount_group_dict(row) for row in rows]})
+
+
+@admin_bp.route("/customer-discount-groups", methods=["POST"])
+@require_auth
+@require_admin_or_page_permission("billing")
+@validate_body(CustomerDiscountGroupRequest)
+@with_db
+def create_customer_discount_group(validated):
+    row = g.db.execute(text("""
+        INSERT INTO customer_discount_groups (name, discount_percent)
+        VALUES (:name, :discount_percent)
+        ON CONFLICT (lower(name)) DO NOTHING
+        RETURNING discount_group_id, name, discount_percent
+    """), validated.model_dump()).fetchone()
+    if row is None:
+        return jsonify({"error": "Discount group name already exists"}), 409
+    g.db.commit()
+    return jsonify(_discount_group_dict(row)), 201
+
+
+@admin_bp.route("/customer-discount-groups/<int:group_id>", methods=["PUT"])
+@require_auth
+@require_admin_or_page_permission("billing")
+@validate_body(CustomerDiscountGroupRequest)
+@with_db
+def update_customer_discount_group(group_id, validated):
+    if group_id > 2147483647:
+        return jsonify({"error": "Discount group not found"}), 404
+    try:
+        row = g.db.execute(text("""
+            UPDATE customer_discount_groups SET name = :name, discount_percent = :discount_percent
+            WHERE discount_group_id = :group_id
+            RETURNING discount_group_id, name, discount_percent
+        """), {**validated.model_dump(), "group_id": group_id}).fetchone()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != "ux_customer_discount_groups_name":
+            raise
+        g.db.rollback()
+        return jsonify({"error": "Discount group name already exists"}), 409
+    if row is None:
+        return jsonify({"error": "Discount group not found"}), 404
+    g.db.commit()
+    return jsonify(_discount_group_dict(row))
 
 
 def _contract_dict(row):
@@ -87,13 +165,15 @@ def list_customers():
         params["active"] = active == "true"
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = g.db.execute(text(f"""
-        SELECT c.*,
+        SELECT c.*, dg.name AS discount_group_name,
+               COALESCE(c.sales_discount_percent, dg.discount_percent, 0) AS effective_sales_discount_percent,
                (SELECT COUNT(*) FROM customer_contracts cc
                 WHERE cc.customer_id = c.canonical_id) AS contract_count,
                (SELECT COALESCE(SUM(be.amount), 0) FROM billing_events be
                 WHERE be.customer_id = c.canonical_id
                   AND be.billed = false) AS unbilled_amount
         FROM customers c
+        LEFT JOIN customer_discount_groups dg ON dg.discount_group_id = c.discount_group_id
         {where_sql}
         ORDER BY COALESCE(c.is_active, true) DESC, c.customer_code, c.customer_name
     """), params).fetchall()
@@ -107,16 +187,20 @@ def list_customers():
 @with_db
 def create_customer(validated):
     data = validated.model_dump()
+    if not _discount_group_exists(data["discount_group_id"]):
+        return jsonify({"error": "Discount group not found"}), 400
     code = data.pop("customer_code", None) or _next_code("CUS-", "customers", "customer_code")
     row = g.db.execute(text("""
         INSERT INTO customers (
             customer_code, customer_name, contact_person, email, phone,
             billing_address, shipping_address, tax_id, payment_terms_days,
-            default_currency, notes, is_active, latest_inbound_id
+            default_currency, notes, is_active, latest_inbound_id,
+            discount_group_id, sales_discount_percent
         ) VALUES (
             :customer_code, :customer_name, :contact_person, :email, :phone,
             :billing_address, :shipping_address, :tax_id, :payment_terms_days,
-            :default_currency, :notes, :is_active, 0
+            :default_currency, :notes, :is_active, 0,
+            :discount_group_id, :sales_discount_percent
         ) RETURNING canonical_id
     """), {"customer_code": code, **data}).fetchone()
     g.db.commit()
@@ -132,6 +216,8 @@ def update_customer(customer_id, validated):
     data = validated.model_dump(exclude_unset=True)
     if not data:
         return jsonify({"error": "No fields provided"}), 400
+    if not _discount_group_exists(data.get("discount_group_id")):
+        return jsonify({"error": "Discount group not found"}), 400
     fields = [f"{key} = :{key}" for key in data]
     result = g.db.execute(
         text(f"UPDATE customers SET {', '.join(fields)}, updated_at = NOW() WHERE canonical_id = :customer_id"),

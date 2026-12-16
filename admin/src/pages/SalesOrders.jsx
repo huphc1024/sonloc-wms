@@ -19,6 +19,7 @@ function emptySoCreateForm(warehouseId) {
     so_number: '',
     warehouse_id: warehouseId || '',
     customer_ref: '',
+    goods_subtotal: '',
     customer_name: '',
     customer_phone: '',
     customer_address: '',
@@ -51,6 +52,7 @@ export default function SalesOrders() {
   // between related records.
   const [openSoId, setOpenSoId] = useState(null);
   const [openMode, setOpenMode] = useState('view');
+  const pricingCustomer = customers.find((customer) => customer.customer_id === createForm?.customer_ref);
 
   useEffect(() => { loadOrders(); }, [page, statusFilter, search]);  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -118,6 +120,7 @@ export default function SalesOrders() {
       so_number: createForm.so_number.trim(),
       warehouse_id: Number(createForm.warehouse_id),
       customer_ref: createForm.customer_ref || null,
+      goods_subtotal: createForm.goods_subtotal || null,
       customer_name: createForm.customer_name.trim() || null,
       customer_phone: createForm.customer_phone.trim() || null,
       customer_address: address,
@@ -307,6 +310,23 @@ export default function SalesOrders() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="so-create-goods-subtotal">{t('salesOrders.goodsSubtotal')} ({pricingCustomer?.currency || 'VND'})</label>
+              <input
+                id="so-create-goods-subtotal"
+                className="form-input"
+                type="number"
+                min="0"
+                max="9999999999.99"
+                step="0.01"
+                value={createForm.goods_subtotal}
+                aria-describedby="so-create-price-hint"
+                onChange={(e) => setCreateForm({ ...createForm, goods_subtotal: e.target.value })}
+              />
+              <small id="so-create-price-hint">
+                {t('salesOrders.customerDiscountRate')} {pricingCustomer?.discount_percent ?? '0'}%. {t('salesOrders.goodsSubtotalHint')}
+              </small>
             </div>
             <div className="form-group">
               <label htmlFor="so-create-customer">{t('common.customer')}</label>

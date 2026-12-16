@@ -1,5 +1,6 @@
 """Sales order request schemas."""
 
+from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
@@ -80,6 +81,7 @@ class CreateSalesOrderRequest(BaseModel):
     lines: List[SOLineEntry] = Field(..., min_length=1)
     so_barcode: Optional[str] = Field(None, max_length=128)
     customer_ref: Optional[UUID] = None
+    goods_subtotal: Decimal | None = Field(None, ge=0, max_digits=12, decimal_places=2)
     customer_name: Optional[str] = Field(None, max_length=256)
     customer_phone: Optional[str] = Field(None, max_length=64)
     customer_email: Optional[str] = Field(None, max_length=255)

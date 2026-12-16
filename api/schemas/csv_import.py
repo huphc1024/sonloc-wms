@@ -164,6 +164,7 @@ class SalesOrderImportRow(_BaseImportRow):
     quantity_ordered: Optional[int] = Field(None, gt=0, le=1000000)
     warehouse_id: Optional[int] = Field(None, gt=0)
     customer: Optional[str] = Field(None, max_length=256)
+    customer_code: Optional[str] = Field(None, max_length=40)
     customer_phone: Optional[str] = Field(None, max_length=64)
     customer_address: Optional[str] = Field(None, max_length=512)
     # v1.8.0 (#288): per-order billing + shipping addresses, one column
@@ -189,7 +190,7 @@ class SalesOrderImportRow(_BaseImportRow):
     shipping_address_phone:       Optional[str] = Field(None, max_length=64)
 
     @field_validator(
-        "so_number", "sku", "customer", "customer_phone", "customer_address",
+        "so_number", "sku", "customer", "customer_code", "customer_phone", "customer_address",
         "billing_address_name", "billing_address_line1", "billing_address_line2",
         "billing_address_city", "billing_address_state",
         "billing_address_postal_code", "billing_address_country",

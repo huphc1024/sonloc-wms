@@ -18,6 +18,7 @@ os.environ.setdefault("SENTRY_ENCRYPTION_KEY", "t5hPIEVn_O41qfiMqAiPEnwzQh68o3Es
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import pytest
+from services.auth_service import generate_customer_token
 
 import db_test_context
 
@@ -63,6 +64,56 @@ def _seed_item():
     finally:
         cur.close()
     return "ADDR-SKU"
+
+
+def test_csv_order_is_visible_to_its_portal_owner_only(client, auth_headers, _seed_item):
+    owner_id, = _query("""
+        INSERT INTO customers (customer_code, customer_name, is_active)
+        VALUES ('CSV-OWNER', 'CSV Owner', TRUE) RETURNING canonical_id
+    """)[0]
+    other_id, = _query("""
+        INSERT INTO customers (customer_code, customer_name, is_active)
+        VALUES ('CSV-OTHER', 'CSV Other', TRUE) RETURNING canonical_id
+    """)[0]
+    _query("UPDATE items SET owner_customer_id = %s WHERE sku = %s", (owner_id, _seed_item))
+    _query("""
+        INSERT INTO items (sku, item_name, external_id, owner_customer_id)
+        VALUES ('ADDR-OTHER', 'Other owner SKU', gen_random_uuid(), %s)
+    """, (other_id,))
+
+    def portal_auth(customer_id, username):
+        user_id, = _query("""
+            INSERT INTO customer_users (customer_id, username, password_hash, full_name, must_change_password)
+            VALUES (%s, %s, 'unused', %s, FALSE) RETURNING customer_user_id
+        """, (customer_id, username, username))[0]
+        _query("INSERT INTO customer_user_permissions (customer_user_id, feature_key) VALUES (%s, 'orders')", (user_id,))
+        token = generate_customer_token({
+            "customer_user_id": user_id, "customer_id": str(customer_id), "username": username,
+        })
+        return {"Authorization": f"Bearer {token}"}
+
+    record = {"so_number": "SO-CSV-OWNER", "sku": _seed_item, "quantity": 1, "warehouse_id": 1}
+    rows = [
+        {**record, "customer_code": "CSV-OWNER"},
+        record,
+        {**record, "customer_code": "CSV-OTHER", "sku": "ADDR-OTHER"},
+        {**record, "customer_code": "UNKNOWN"},
+        {**record, "warehouse_id": 98765},
+        {**record, "sku": "ADDR-OTHER"},
+    ]
+    response = client.post("/api/admin/import/sales-orders", json={"records": rows}, headers=auth_headers)
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["imported"] == 2
+    assert [error["row"] for error in body["errors"]] == [3, 4, 5, 6]
+    assert _query("SELECT customer_ref, customer_id, customer_name FROM sales_orders WHERE so_number = %s",
+                  (record["so_number"],)) == [(owner_id, "CSV-OWNER", "CSV Owner")]
+
+    path = "/api/portal/orders/SO-CSV-OWNER"
+    own = client.get(path, headers=portal_auth(owner_id, "csv-owner-portal"))
+    assert own.status_code == 200
+    assert len(own.get_json()["lines"]) == 2
+    assert client.get(path, headers=portal_auth(other_id, "csv-other-portal")).status_code == 404
 
 
 class TestSoAddressCsvImport:

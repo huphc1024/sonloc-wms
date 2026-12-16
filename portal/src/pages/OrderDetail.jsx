@@ -61,6 +61,11 @@ export default function OrderDetail() {
             <div><span>{t('orders.detail.warehouse')}</span><strong className="mono">{order.warehouse_code}</strong></div>
             <div><span>{t('orders.detail.shipMethod')}</span><strong>{order.ship_method || '—'}</strong></div>
             <div><span>{t('orders.detail.origin')}</span><strong>{order.order_origin || '—'}</strong></div>
+            {order.pricing && <>
+              <div><span>{t('orders.detail.goodsSubtotal')}</span><strong>{order.pricing.goods_subtotal} {order.pricing.currency}</strong></div>
+              <div><span>{t('orders.detail.discount')} {order.pricing.discount_percent}%</span><strong>{order.pricing.discount_amount} {order.pricing.currency}</strong></div>
+              <div><span>{t('orders.detail.goodsTotal')}</span><strong>{order.pricing.goods_total} {order.pricing.currency}</strong></div>
+            </>}
             <div className="detail-wide"><span>{t('orders.detail.shipAddress')}</span><strong>{order.ship_address || '—'}</strong></div>
             {order.memo && <div className="detail-wide"><span>{t('orders.detail.memo')}</span><strong>{order.memo}</strong></div>}
           </div>

@@ -756,19 +756,46 @@ def _import_sales_order(db, row: SalesOrderImportRow, default_warehouse_id=None)
     warehouse_id = row.warehouse_id or default_warehouse_id
     if not warehouse_id:
         raise _SkipRow("Missing required field: warehouse_id")
+    try:
+        warehouse_id = int(str(warehouse_id))
+    except ValueError:
+        raise _SkipRow("warehouse_id must be an integer") from None
+    if not 1 <= warehouse_id <= 2147483647:
+        raise _SkipRow("Invalid warehouse_id")
 
-    item_row = db.execute(text("SELECT item_id FROM items WHERE sku = :sku"), {"sku": row.sku}).fetchone()
+    item_row = db.execute(text("SELECT item_id, owner_customer_id FROM items WHERE sku = :sku"), {"sku": row.sku}).fetchone()
     if not item_row:
         raise _SkipRow(f"Item not found: {row.sku}")
 
-    so_row = db.execute(text("SELECT so_id FROM sales_orders WHERE so_number = :sn"), {"sn": row.so_number}).fetchone()
+    customer = None
+    if row.customer_code:
+        customer = db.execute(text("""
+            SELECT canonical_id, customer_code, customer_name
+            FROM customers WHERE customer_code = :code AND is_active IS TRUE
+        """), {"code": row.customer_code}).fetchone()
+        if not customer:
+            raise _SkipRow(f"Active customer code not found: {row.customer_code}")
+        if item_row.owner_customer_id != customer.canonical_id:
+            raise _SkipRow(f"Item {row.sku} does not belong to the selected customer")
+
+    order_query = text("""
+        SELECT so_id, customer_ref, warehouse_id
+        FROM sales_orders WHERE so_number = :sn FOR UPDATE
+    """)
+    order_params = {"sn": row.so_number}
+    so_row = db.execute(order_query, order_params).fetchone()
     if not so_row:
+        warehouse = db.execute(
+            text("SELECT 1 FROM warehouses WHERE warehouse_id = :id"), {"id": warehouse_id}
+        ).scalar()
+        if warehouse is None:
+            raise _SkipRow(f"Warehouse not found: {warehouse_id}")
         result = db.execute(
             text("""
                 INSERT INTO sales_orders (
                     so_number, so_barcode, customer_name, customer_phone,
                     customer_address, warehouse_id, order_date, status,
-                    external_id,
+                    external_id, customer_ref, customer_id,
                     billing_address_name, billing_address_line1, billing_address_line2,
                     billing_address_city, billing_address_state,
                     billing_address_postal_code, billing_address_country,
@@ -779,14 +806,18 @@ def _import_sales_order(db, row: SalesOrderImportRow, default_warehouse_id=None)
                     shipping_address_phone
                 )
                 VALUES (
-                    :sn, :sn, :cust, :phone, :caddr, :wid, NOW(), 'OPEN', :ext_id,
+                    :sn, :sn, :cust, :phone, :caddr, :wid, NOW(), 'OPEN', :ext_id, :customer_ref, :customer_code,
                     :ba_name, :ba_l1, :ba_l2, :ba_city, :ba_state, :ba_pc, :ba_country, :ba_phone,
                     :sa_name, :sa_l1, :sa_l2, :sa_city, :sa_state, :sa_pc, :sa_country, :sa_phone
                 )
-                RETURNING so_id
+                ON CONFLICT (so_number) DO NOTHING
+                RETURNING so_id, customer_ref, warehouse_id
             """),
             {
-                "sn": row.so_number, "cust": row.customer, "phone": row.customer_phone,
+                "sn": row.so_number, "cust": row.customer or (customer.customer_name if customer else None),
+                "customer_ref": customer.canonical_id if customer else None,
+                "customer_code": customer.customer_code if customer else None,
+                "phone": row.customer_phone,
                 "caddr": row.customer_address, "wid": warehouse_id,
                 "ext_id": str(uuid.uuid4()),
                 "ba_name":    row.billing_address_name,
@@ -807,10 +838,19 @@ def _import_sales_order(db, row: SalesOrderImportRow, default_warehouse_id=None)
                 "sa_phone":   row.shipping_address_phone,
             },
         )
-        so_id = result.fetchone()[0]
-    else:
-        so_id = so_row.so_id
+        so_row = result.fetchone() or db.execute(order_query, order_params).fetchone()
+        if not so_row:
+            raise _SkipRow("Order changed during import. Retry this row.")
 
+    if customer and so_row.customer_ref != customer.canonical_id:
+        raise _SkipRow("Customer code does not match the existing order owner")
+    if so_row.customer_ref is not None:
+        if item_row.owner_customer_id != so_row.customer_ref:
+            raise _SkipRow(f"Item {row.sku} does not belong to the order owner")
+        if so_row.warehouse_id != warehouse_id:
+            raise _SkipRow("Warehouse does not match the existing order")
+
+    so_id = so_row.so_id
     max_ln = db.execute(text("SELECT COALESCE(MAX(line_number), 0) FROM sales_order_lines WHERE so_id = :sid"), {"sid": so_id}).scalar()
 
     db.execute(

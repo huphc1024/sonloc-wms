@@ -17,22 +17,26 @@ export default function Customers() {
   const { t } = useLocale();
   const [tab, setTab] = useState('customers');
   const [customers, setCustomers] = useState([]);
+  const [discountGroups, setDiscountGroups] = useState([]);
   const [contracts, setContracts] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [customerForm, setCustomerForm] = useState(null);
+  const [discountGroupForm, setDiscountGroupForm] = useState(null);
   const [contractForm, setContractForm] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [printingContractId, setPrintingContractId] = useState(null);
 
   const load = useCallback(async () => {
-    const [customerRes, contractRes, warehouseRes] = await Promise.all([
+    const [customerRes, contractRes, warehouseRes, groupsRes] = await Promise.all([
       api.get('/admin/customers'),
       api.get('/admin/customer-contracts'),
       api.get('/admin/warehouses?per_page=1000'),
+      api.get('/admin/customer-discount-groups'),
     ]);
     if (customerRes?.ok) setCustomers((await customerRes.json()).customers || []);
     if (contractRes?.ok) setContracts((await contractRes.json()).contracts || []);
+    if (groupsRes?.ok) setDiscountGroups((await groupsRes.json()).groups || []);
     if (warehouseRes?.ok) {
       const data = await warehouseRes.json();
       setWarehouses(data.warehouses || data || []);
@@ -57,6 +61,8 @@ export default function Customers() {
     const body = {
       ...customerForm,
       payment_terms_days: Number(customerForm.payment_terms_days || 0),
+      discount_group_id: customerForm.discount_group_id ? Number(customerForm.discount_group_id) : null,
+      sales_discount_percent: customerForm.sales_discount_percent === '' ? null : customerForm.sales_discount_percent ?? null,
     };
     const res = customerForm.customer_id
       ? await api.put(`/admin/customers/${customerForm.customer_id}`, body)
@@ -64,6 +70,22 @@ export default function Customers() {
     setSaving(false);
     if (!res?.ok) { setError(await responseError(res, t('customers.saveFailed'))); return; }
     setCustomerForm(null); await load();
+  }
+
+  async function saveDiscountGroup(event) {
+    event.preventDefault();
+    setSaving(true); setError('');
+    const { discount_group_id: id, name, discount_percent } = discountGroupForm;
+    const body = { name, discount_percent };
+    const res = id
+      ? await api.put(`/admin/customer-discount-groups/${id}`, body)
+      : await api.post('/admin/customer-discount-groups', body);
+    setSaving(false);
+    if (!res?.ok) {
+      setError(t(res?.status === 409 ? 'customers.discountGroupDuplicate' : 'customers.discountGroupSaveFailed'));
+      return;
+    }
+    setDiscountGroupForm(null); await load();
   }
 
   async function saveContract() {
@@ -111,6 +133,8 @@ export default function Customers() {
     { key: 'contact_person', labelKey: 'customers.contact' },
     { key: 'phone', labelKey: 'common.phone' },
     { key: 'tax_id', labelKey: 'customers.taxId' },
+    { key: 'discount_group_name', labelKey: 'customers.discountGroup' },
+    { key: 'effective_sales_discount_percent', labelKey: 'customers.effectiveDiscount', render: (row) => `${row.effective_sales_discount_percent ?? 0}%` },
     { key: 'contract_count', labelKey: 'customers.contracts' },
     { key: 'unbilled_amount', labelKey: 'customers.unbilled', render: (row) => Number(row.unbilled_amount || 0).toLocaleString('vi-VN') },
     {
@@ -124,6 +148,13 @@ export default function Customers() {
     },
     { key: 'actions', label: '', render: (row) => <button type="button" className="btn btn-sm" onClick={() => { setError(''); setCustomerForm({ ...row }); }}>{t('common.edit')}</button> },
   ];
+
+  const discountGroupColumns = [
+    { key: 'name', labelKey: 'customers.discountGroupName' },
+    { key: 'discount_percent', labelKey: 'customers.groupDiscount', render: (row) => `${row.discount_percent}%` },
+    { key: 'actions', label: '', render: (row) => <button type="button" className="btn btn-sm" onClick={() => { setError(''); setDiscountGroupForm({ ...row }); }}>{t('common.edit')}</button> },
+  ];
+  const addLabel = { customers: 'customers.addCustomer', discounts: 'customers.addDiscountGroup', contracts: 'customers.newContract' };
 
   const contractColumns = [
     { key: 'contract_number', labelKey: 'customers.contractNumber' },
@@ -169,22 +200,24 @@ export default function Customers() {
         <button type="button" className="btn btn-primary" onClick={() => {
           setError('');
           if (tab === 'customers') setCustomerForm({ ...EMPTY_CUSTOMER });
+          else if (tab === 'discounts') setDiscountGroupForm({ name: '', discount_percent: '' });
           else setContractForm({ ...EMPTY_CONTRACT });
         }}>
-          {t(tab === 'customers' ? 'customers.addCustomer' : 'customers.newContract')}
+          {t(addLabel[tab])}
         </button>
       </PageHeader>
 
       <div className="commercial-tabs" role="tablist" aria-label={t('customers.manage')}>
         <button type="button" className={`commercial-tab ${tab === 'customers' ? 'active' : ''}`} onClick={() => setTab('customers')}>{t('customers.tabCustomers')} <span>{customers.length}</span></button>
+        <button type="button" className={`commercial-tab ${tab === 'discounts' ? 'active' : ''}`} onClick={() => setTab('discounts')}>{t('customers.discountGroups')} <span>{discountGroups.length}</span></button>
         <button type="button" className={`commercial-tab ${tab === 'contracts' ? 'active' : ''}`} onClick={() => setTab('contracts')}>{t('customers.tabContracts')} <span>{contracts.length}</span></button>
       </div>
 
-      {error && !customerForm && !contractForm && <div className="alert alert-error">{error}</div>}
+      {error && !customerForm && !contractForm && !discountGroupForm && <div className="alert alert-error">{error}</div>}
 
-      {tab === 'customers'
-        ? <DataTable columns={customerColumns} data={customers} rowKey="customer_id" />
-        : <DataTable columns={contractColumns} data={contracts} rowKey="contract_id" />}
+      {tab === 'customers' && <DataTable columns={customerColumns} data={customers} rowKey="customer_id" />}
+      {tab === 'discounts' && <DataTable columns={discountGroupColumns} data={discountGroups} rowKey="discount_group_id" />}
+      {tab === 'contracts' && <DataTable columns={contractColumns} data={contracts} rowKey="contract_id" />}
 
       {customerForm && (
         <Modal title={t(customerForm.customer_id ? 'customers.editCustomer' : 'customers.addCustomer')} onClose={() => setCustomerForm(null)} footer={<><button type="button" className="btn" onClick={() => setCustomerForm(null)}>{t('common.cancel')}</button><button type="button" className="btn btn-primary" disabled={saving} onClick={saveCustomer}>{t(saving ? 'common.saving' : 'common.save')}</button></>}>
@@ -207,6 +240,36 @@ export default function Customers() {
             <div className="form-group"><label htmlFor="payment-terms">{t('customers.paymentTermsDays')}</label><input id="payment-terms" type="number" min="0" max="365" className="form-input" value={customerForm.payment_terms_days ?? 30} onChange={(e) => setCustomerForm({ ...customerForm, payment_terms_days: e.target.value })} /></div>
             <div className="form-group"><label htmlFor="customer-currency">{t('customers.currency')}</label><select id="customer-currency" className="form-input" value={customerForm.default_currency || 'VND'} onChange={(e) => setCustomerForm({ ...customerForm, default_currency: e.target.value })}><option value="VND">VND</option><option value="USD">USD</option></select></div>
           </div>
+          <div className="form-row">
+            <div className="form-group">
+              <label htmlFor="customer-discount-group">{t('customers.discountGroup')}</label>
+              <select id="customer-discount-group" className="form-input" value={customerForm.discount_group_id ?? ''} onChange={(e) => setCustomerForm({ ...customerForm, discount_group_id: e.target.value })}>
+                <option value="">{t('customers.noDiscountGroup')}</option>
+                {discountGroups.map((group) => <option key={group.discount_group_id} value={group.discount_group_id}>{group.name} · {group.discount_percent}%</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label htmlFor="customer-sales-discount">{t('customers.customerDiscount')}</label>
+              <input id="customer-sales-discount" type="number" min="0" max="100" step="0.01" className="form-input" aria-describedby="customer-discount-hint" value={customerForm.sales_discount_percent ?? ''} onChange={(e) => setCustomerForm({ ...customerForm, sales_discount_percent: e.target.value })} />
+              <small id="customer-discount-hint">{t('customers.discountHint')}</small>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {discountGroupForm && (
+        <Modal title={t(discountGroupForm.discount_group_id ? 'customers.editDiscountGroup' : 'customers.addDiscountGroup')} onClose={() => setDiscountGroupForm(null)} footer={<><button type="button" className="btn" onClick={() => setDiscountGroupForm(null)}>{t('common.cancel')}</button><button type="submit" form="discount-group-form" className="btn btn-primary" disabled={saving}>{t(saving ? 'common.saving' : 'common.save')}</button></>}>
+          {error && <div className="alert alert-error">{error}</div>}
+          <form id="discount-group-form" onSubmit={saveDiscountGroup}>
+            <div className="form-group">
+              <label htmlFor="discount-group-name">{t('customers.discountGroupName')}</label>
+              <input id="discount-group-name" className="form-input" required maxLength="100" value={discountGroupForm.name} onChange={(e) => setDiscountGroupForm({ ...discountGroupForm, name: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label htmlFor="discount-group-percent">{t('customers.groupDiscount')}</label>
+              <input id="discount-group-percent" className="form-input" type="number" required min="0" max="100" step="0.01" value={discountGroupForm.discount_percent} onChange={(e) => setDiscountGroupForm({ ...discountGroupForm, discount_percent: e.target.value })} />
+            </div>
+          </form>
         </Modal>
       )}
 

@@ -21,10 +21,10 @@ GADGET-001,Mini Gadget,Compact gadget device,Gadgets,012345678903,B-02-01-01,0.2
 PO-1001,1,Acme Supply Co,WIDGET-001,100,2026-05-01
 PO-1001,1,Acme Supply Co,WIDGET-002,50,2026-05-01
 PO-1002,1,Global Parts Inc,GADGET-001,200,2026-05-15`,
-  'sales-orders': `so_number,warehouse_id,customer,customer_phone,customer_address,sku,quantity
-SO-5001,1,John Smith,555-0101,123 Main St,WIDGET-001,2
-SO-5001,1,John Smith,555-0101,123 Main St,GADGET-001,1
-SO-5002,1,Jane Doe,555-0102,456 Oak Ave,WIDGET-002,3`,
+  'sales-orders': `so_number,warehouse_id,customer_code,customer,customer_phone,customer_address,sku,quantity
+SO-5001,1,,John Smith,555-0101,123 Main St,WIDGET-001,2
+SO-5001,1,,John Smith,555-0101,123 Main St,GADGET-001,1
+SO-5002,1,,Jane Doe,555-0102,456 Oak Ave,WIDGET-002,3`,
   bins: `bin_code,bin_barcode,zone,warehouse_id,aisle,bin_type,pick_sequence,putaway_sequence,description
 C-01-01-01,C-01-01-01,STORAGE,1,C,Pickable,100,100,Shelf C Row 1 Level 1
 C-01-02-01,C-01-02-01,STORAGE,1,C,Pickable,101,101,Shelf C Row 2 Level 1

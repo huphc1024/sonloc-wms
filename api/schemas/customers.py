@@ -1,8 +1,18 @@
 from datetime import date
-from typing import Literal
+from decimal import Decimal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+DiscountPercent = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
+
+
+class CustomerDiscountGroupRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100)
+    discount_percent: DiscountPercent
 
 
 class CustomerBase(BaseModel):
@@ -20,6 +30,8 @@ class CustomerBase(BaseModel):
     default_currency: str = Field("VND", min_length=3, max_length=8)
     notes: str | None = None
     is_active: bool = True
+    discount_group_id: int | None = Field(None, gt=0, le=2147483647)
+    sales_discount_percent: DiscountPercent | None = None
 
 
 class CreateCustomerRequest(CustomerBase):
@@ -41,6 +53,8 @@ class UpdateCustomerRequest(BaseModel):
     default_currency: str | None = Field(None, min_length=3, max_length=8)
     notes: str | None = None
     is_active: bool | None = None
+    discount_group_id: int | None = Field(None, gt=0, le=2147483647)
+    sales_discount_percent: DiscountPercent | None = None
 
 
 class ContractBase(BaseModel):
