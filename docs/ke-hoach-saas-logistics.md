@@ -167,7 +167,7 @@ Hạn mức tính theo số kho đang hoạt động. API trả `warehouse_limit
 
 ### Đồng bộ gói cho pilot chạy cục bộ
 
-1. Trong **Quản trị dịch vụ → Thuê bao**, gán **WMS Kho** cho đúng mã doanh nghiệp rồi lưu.
+1. Trong **Quản trị dịch vụ → Thuê bao**, gán **WMS Kho** cho đúng mã doanh nghiệp. Điền **Hạn mức kho** nếu doanh nghiệp có hạn mức riêng. Để trống để dùng mặc định của gói. Lưu và kiểm tra lịch sử thay đổi.
 2. Với cấu hình được cấp trước khi có đồng bộ, thêm `WMS_PILOT_TENANT=alpha` vào cấu hình riêng của tenant Alpha. Mã phải khớp cơ sở dữ liệu `wms_pilot_alpha`. Script cấp mới đã ghi mã tenant.
 3. Chạy kiểm tra trước khi khởi động. Nếu kết quả đúng tenant, mã gói và hạn mức, khởi động lại tiến trình pilot với cùng lệnh và bỏ `--check-plan`.
 
@@ -204,7 +204,23 @@ Trên API thuộc môi trường vận hành TP Flow, cấu hình hai biến dư
 
 Người vận hành đăng nhập Admin WMS một lần và mở **Quản trị dịch vụ → Thuê bao**. Có thể thêm hồ sơ, cập nhật hạn gia hạn và thanh toán, xem lịch sử trước/sau. Tài khoản Admin doanh nghiệp ngoài danh sách cấp quyền bị API từ chối kể cả khi mở đường dẫn trực tiếp. Chỉ cấu hình hai biến trên API của đội vận hành TP Flow.
 
-Trang ghi nhận thanh toán thủ công. Việc đổi ngày gia hạn hoặc trạng thái thanh toán chưa tự động sửa hạn mức hay khóa API. Sao lưu SQLite thuê bao riêng với cơ sở dữ liệu WMS của khách.
+Trang ghi nhận thanh toán thủ công và hiển thị thuê bao đến hạn trong 7 ngày. Ngày gia hạn là ngày cuối của kỳ, tính theo giờ Việt Nam. Đặt số ngày ân hạn từ 0 đến 90 để tenant tự chuyển API sang chỉ đọc sau thời gian đó. Bỏ trống để theo dõi hạn mà vẫn cho phép thao tác. Trạng thái thanh toán phục vụ đối soát, còn ngày gia hạn xác định kỳ sử dụng.
+
+Để kích hoạt lại, cập nhật ngày gia hạn và bỏ chọn **Kết thúc dịch vụ** nếu cần. Cờ kết thúc chặn truy cập API nghiệp vụ khi đồng bộ. Hồ sơ và lịch sử thay đổi vẫn được lưu để bàn giao dữ liệu. Đồng bộ lại cấu hình bằng trình khởi động tenant sau khi lưu. API tự xét ngày đến hạn mỗi lần truy cập dựa trên cấu hình đã đồng bộ. Sao lưu SQLite thuê bao riêng với cơ sở dữ liệu WMS của khách.
+
+#### Email nhắc gia hạn Alpha và Beta
+
+Tác vụ gửi một email trong khoảng 7 ngày trước hạn và một email vào đúng ngày đến hạn, tính theo giờ Việt Nam. Mỗi tenant, ngày gia hạn và mốc gửi có một bản ghi trong `subscription_reminders`. Tác vụ bỏ qua thuê bao đã kết thúc. Khi SMTP từ chối rõ ràng, lượt sau có thể thử lại khi vẫn còn trong mốc gửi. Nếu kết quả chưa rõ hoặc tiến trình dừng giữa lần gửi, tác vụ giữ trạng thái `uncertain` hoặc `sending` để vận hành đối soát với SMTP trước khi gửi lại.
+
+Đặt `SMTP_HOST`, `SMTP_PORT` (mặc định 465, TLS), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `WMS_REMINDER_ALPHA_TO` và `WMS_REMINDER_BETA_TO` trong tệp cấu hình riêng của đội vận hành. Mỗi tenant có một địa chỉ nhận. Dùng lệnh sau để xem ngày đến hạn và kiểm tra cấu hình trước khi bật tác vụ.
+
+```powershell
+python scripts/send-renewal-reminders.py D:/wms-operator/subscriptions.sqlite3
+python scripts/send-renewal-reminders.py D:/wms-operator/subscriptions.sqlite3 --config D:/wms-operator/renewal-mail.env --check-config
+.\scripts\register-renewal-reminders.ps1 -Registry D:/wms-operator/subscriptions.sqlite3 -Config D:/wms-operator/renewal-mail.env
+```
+
+Tác vụ Windows mặc định chạy lúc 09:00 theo giờ máy, dưới phiên đăng nhập của tài khoản vận hành. Với máy chủ có trình lập lịch riêng, gọi cùng lệnh Python với `--send` mỗi ngày. Job dùng sổ thuê bao của đội vận hành và hoạt động độc lập với hai API tenant.
 
 ### Sao lưu và khôi phục
 

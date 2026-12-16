@@ -43,3 +43,22 @@
 
 - **Đã quan sát (13-12-2026):** PostgreSQL 18.4 cài sẵn trên Windows. `initdb` và `pg_ctl` tạo cluster tạm ngoài các worktree với ACL riêng, SCRAM và listener loopback đã đối chiếu PID. Hai DB tổng hợp có tên riêng trong cluster mới. `pg_dump -Fc`, `pg_restore --list` và SHA-256 đạt (gói 5.856 byte, 2,39 giây gồm kiểm tra gói). `pg_restore` vào DB rỗng và các kiểm tra sau restore đạt trong 3,19 giây. Khớp 2 SKU, 3 biến động, tổng 11 (7 và 4 theo SKU), 0 bản ghi mồ côi, PK/FK/CHECK hợp lệ và ID kế tiếp là 4. Quyền backup, owner đích, quyền ứng dụng và quyền kết nối chéo được kiểm tra. Cluster đã dừng và thư mục tạm đã xóa.
 - **Còn phải kiểm tra trước pilot:** RPO/RTO với dung lượng và phiên bản mục tiêu, số liệu nghiệp vụ đầy đủ, backup/restore SQLite và tệp đính kèm/POD nếu dùng, ACL môi trường, smoke test ứng dụng và rollback/đổi tuyến. Ghi RPO/RTO được duyệt và kết quả từng kiểm tra vào phiếu vận hành.
+
+### Diễn tập Alpha/Beta ngày 16/12/2026
+
+Build `37f385c`, PostgreSQL 18.4 và dữ liệu tổng hợp.
+
+| Tenant | Backup và manifest | Từ khóa ghi đến smoke API đích | Rollback đến lần ghi thành công ở nguồn | Giao dịch mất |
+| --- | --- | --- | --- | --- |
+| Alpha | 1,313 giây | 11,125 giây | 2,062 giây | 0 |
+| Beta | 0,922 giây | 8,234 giây | 1,359 giây | 0 |
+
+Mỗi tenant được khóa ghi ở tuyến thử, sao lưu bằng tài khoản chỉ đọc và phục hồi vào PostgreSQL cách ly. Đã đối soát chứng từ, tồn, audit, constraint và sequence. Admin và Portal đọc được đúng dữ liệu tại đích. Tenant đối chứng vẫn ghi được phiếu nhập trong lúc phục hồi. JWT và quyền kết nối chéo bị từ chối.
+
+Đích phục hồi giữ khóa ghi trong thời gian chuyển tuyến. Thao tác ghi thử bằng role ứng dụng chạy trong giao dịch rollback. Sau khi quay về tuyến nguồn, phiếu nhập mới chỉ xuất hiện ở nguồn. Các tiến trình thử đã dừng.
+
+Số đo áp dụng cho dữ liệu tổng hợp và nhánh rollback trước khi đích nhận giao dịch mới. Chủ hệ thống còn cần duyệt RPO/RTO cho cấu hình bàn giao. SQLite và POD/tệp đính kèm cần diễn tập nếu thuộc phạm vi pilot.
+
+### Phục hồi sổ thuê bao SQLite local
+
+SQLite Online Backup API tạo bản sao của sổ thuê bao Alpha/Beta rồi phục hồi vào tệp riêng. `integrity_check` trả `ok`, `foreign_key_check` không báo lỗi. Toàn bộ bảng, gồm thuê bao và lịch sử, khớp nguồn. Launcher đọc đúng WMS Kho và hạn mức hai kho cho mỗi tenant từ bản phục hồi. Tổng thời gian chạy đến khi launcher đối chiếu xong là 2.03 giây. PostgreSQL được diễn tập ở lượt riêng. Sổ SQLite nguồn giữ nguyên.
