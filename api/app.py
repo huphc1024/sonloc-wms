@@ -14,6 +14,7 @@ from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
+from services.subscription_lifecycle import parse_subscription_policy, subscription_lifecycle, subscription_today
 
 load_dotenv()
 
@@ -183,6 +184,26 @@ def create_app():
 
     app.config.update(WMS_PILOT_TENANT=pilot_tenant, WMS_PILOT_MANAGED=managed_pilot,
                       WMS_SERVICE_PLAN=plan.code if plan else None)
+
+    subscription_policy = os.getenv("WMS_SUBSCRIPTION_POLICY", "")
+    if managed_pilot and subscription_policy:
+        policy = parse_subscription_policy(subscription_policy)
+        auth_writes = {
+            "/api/auth/login", "/api/auth/logout", "/api/auth/refresh", "/api/auth/change-password",
+            "/api/portal/auth/login", "/api/portal/auth/logout", "/api/portal/auth/change-password",
+        }
+        ended_exempt = {"/api/health", "/api/auth/logout", "/api/portal/auth/logout"}
+
+        @app.before_request
+        def enforce_subscription_policy():
+            if request.endpoint is None or not request.path.startswith("/api/") or request.method == "OPTIONS":
+                return None
+            state = subscription_lifecycle(*policy, subscription_today())
+            if state == "ended" and request.path not in ended_exempt:
+                return {"error": "Subscription has ended.", "code": "subscription_ended"}, 403
+            if state == "read_only" and request.method not in {"GET", "HEAD"} and request.path not in auth_writes:
+                return {"error": "Subscription is read-only.", "code": "subscription_read_only"}, 403
+            return None
 
     app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()
     if subscriptions_path:

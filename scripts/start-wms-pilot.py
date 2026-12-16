@@ -17,7 +17,7 @@ REQUIRED = {"DATABASE_URL", "JWT_SECRET", "SENTRY_TOKEN_PEPPER", "SENTRY_ENCRYPT
 
 def resolve_subscription(config, subscriptions_db):
     sys.path.insert(0, str(ROOT / "api"))
-    from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
+    from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS, validate_pilot_tenant
 
     tenant = config.get("WMS_PILOT_TENANT") or ""
     validate_pilot_tenant(tenant, config["DATABASE_URL"])
@@ -27,8 +27,14 @@ def resolve_subscription(config, subscriptions_db):
     try:
         uri = subscriptions_db.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(subscriptions)")}
+            quota_column = "active_warehouse_limit" if "active_warehouse_limit" in columns else "NULL"
+            renewal_column = "renewal_date" if "renewal_date" in columns else "NULL"
+            grace_column = "grace_days" if "grace_days" in columns else "NULL"
+            ended_column = "service_ended" if "service_ended" in columns else "0"
             row = db.execute(
-                "SELECT plan_code, revision FROM subscriptions WHERE tenant = ?", (tenant,)
+                f"SELECT plan_code, revision, {quota_column}, {renewal_column}, {grace_column}, {ended_column} "
+                "FROM subscriptions WHERE tenant = ?", (tenant,)
             ).fetchone()
     except (OSError, sqlite3.Error):
         raise ValueError("Cannot read the subscription registry. Check the path and operator schema.") from None
@@ -37,7 +43,18 @@ def resolve_subscription(config, subscriptions_db):
     plan = SERVICE_PLANS.get(row[0])
     if plan is None:
         raise ValueError(f"Tenant {tenant} has an unsupported subscription plan.")
-    return tenant, plan, row[1]
+    quota = row[2]
+    if quota is None:
+        quota = plan.default_active_warehouse_limit
+    if type(quota) is not int or not 1 <= quota <= MAX_ACTIVE_WAREHOUSE_LIMIT:
+        raise ValueError(f"Tenant {tenant} has an invalid warehouse limit.")
+    lifecycle = {
+        "WMS_SUBSCRIPTION_POLICY": json.dumps(
+            {"renewal_date": row[3], "grace_days": row[4], "service_ended": bool(row[5])},
+            separators=(",", ":"),
+        ) if row[4] is not None or row[5] else "",
+    } if row[3] is not None else {}
+    return tenant, plan, row[1], quota, lifecycle
 
 
 def compose_target(config_path, tenant):
@@ -130,18 +147,19 @@ def main():
 
     if args.subscriptions_db is not None:
         try:
-            tenant, plan, revision = resolve_subscription(config, args.subscriptions_db)
+            tenant, plan, revision, quota, lifecycle = resolve_subscription(config, args.subscriptions_db)
         except ValueError as error:
             parser.error(str(error))
         entitlements = {
             "WMS_PILOT_TENANT": tenant,
             "WMS_PILOT_MANAGED": "1",
             "WMS_SERVICE_PLAN": plan.code,
-            "WMS_ACTIVE_WAREHOUSE_LIMIT": str(plan.default_active_warehouse_limit),
+            "WMS_ACTIVE_WAREHOUSE_LIMIT": str(quota),
+            **lifecycle,
         }
         print(
             f"Tenant {tenant}: plan {plan.code}, subscription revision {revision}, "
-            f"active warehouse limit {plan.default_active_warehouse_limit}.",
+            f"active warehouse limit {quota}.",
             flush=True,
         )
         if args.check_plan:
@@ -155,6 +173,7 @@ def main():
                 parser.error("Docker CLI is required for the Compose pilot.")
             except ValueError as error:
                 parser.error(str(error))
+        config.pop("WMS_SUBSCRIPTION_POLICY", None)
         config.update(entitlements)
 
     environment = {

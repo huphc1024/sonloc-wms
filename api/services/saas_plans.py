@@ -15,6 +15,9 @@ class ServicePlan:
     excluded_api_blueprints: tuple[str, ...]
 
 
+MAX_ACTIVE_WAREHOUSE_LIMIT = 2**31 - 1
+
+
 SERVICE_PLANS = {
     "warehouse": ServicePlan(
         code="warehouse",

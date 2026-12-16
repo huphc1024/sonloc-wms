@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from datetime import date
 
 import pytest
 from flask import Flask
@@ -14,6 +15,7 @@ from services.saas_subscriptions import initialize_subscription_database
 
 @pytest.fixture
 def console(tmp_path, monkeypatch):
+    monkeypatch.setattr("services.saas_subscriptions.subscription_today", lambda: date(2027, 1, 1))
     path = tmp_path / "operator.sqlite3"
     with closing(sqlite3.connect(path)) as db, db:
         db.executescript("""
@@ -113,6 +115,39 @@ def test_subscription_plan_catalog_requires_operator(console):
     }]}
 
 
+def test_subscription_lifecycle_preserves_legacy_access_and_tracks_reactivation(console, monkeypatch):
+    client, operator, _ = console
+    endpoint = "/api/admin/subscriptions"
+    today = date(2027, 1, 3)
+    monkeypatch.setattr("services.saas_subscriptions.subscription_today", lambda: today)
+
+    def current():
+        return client.get(f"{endpoint}?tenant=alpha", headers=operator).json["subscriptions"][0]
+
+    def update(row, **fields):
+        body = {key: value for key, value in row.items() if key != "lifecycle"}
+        response = client.post(endpoint, headers=operator, json={**body, **fields})
+        assert response.status_code == 200
+
+    assert current()["lifecycle"] == "renewal_due"
+    today = date(2027, 1, 11)
+    assert current()["lifecycle"] == "overdue"
+    update(current(), grace_days=2)
+    assert current()["lifecycle"] == "grace"
+    today = date(2027, 1, 12)
+    assert current()["lifecycle"] == "grace"
+    today = date(2027, 1, 13)
+    assert current()["lifecycle"] == "read_only"
+    update(current(), service_ended=True, note="End service")
+    assert current()["lifecycle"] == "ended"
+    update(current(), service_ended=False, renewal_date="2027-02-10", note="Renewed")
+    assert current()["lifecycle"] == "active"
+    history = client.get(f"{endpoint}?tenant=alpha", headers=operator).json["history"]
+    assert history[0]["note"] == "Renewed"
+    assert history[0]["previous"]["service_ended"] == 1
+    assert history[0]["current"]["service_ended"] is False
+
+
 ENDPOINT = "/api/admin/tenant-environments"
 NEW_RECORD = {
     "tenant": "alpha", "company_name": "Alpha", "environment": "pilot", "status": "planned",
@@ -126,7 +161,10 @@ def test_assigns_plan_to_existing_and_new_subscriptions(console):
     endpoint = "/api/admin/subscriptions"
     alpha = {"tenant": "alpha", "renewal_date": "2027-01-10", "payment_status": "paid", "revision": 1}
     initial = client.get(endpoint, headers=operator).json["subscriptions"][0]
-    assert initial == {**alpha, "plan_code": None}
+    assert initial == {
+        **alpha, "plan_code": None, "active_warehouse_limit": None,
+        "grace_days": None, "service_ended": False, "lifecycle": "active",
+    }
     assignment = {**alpha, "plan_code": "warehouse", "note": "Pilot assignment"}
 
     assert client.post(endpoint, headers=customer_admin, json=assignment).status_code == 403
@@ -150,6 +188,35 @@ def test_assigns_plan_to_existing_and_new_subscriptions(console):
     beta = client.get(f"{endpoint}?tenant=beta", headers=operator).json
     assert next(row for row in beta["subscriptions"] if row["tenant"] == "beta")["plan_code"] == "warehouse"
     assert beta["history"][0]["previous"] is None
+
+
+def test_saves_and_resets_warehouse_quota_with_revision_history(console):
+    client, operator, _ = console
+    endpoint = "/api/admin/subscriptions"
+    base = client.get(endpoint, headers=operator).json["subscriptions"][0]
+    base.pop("lifecycle")
+    unassigned = {**base, "active_warehouse_limit": 2}
+    assert client.post(endpoint, headers=operator, json=unassigned).json["error"] == "warehouse_limit_requires_plan"
+
+    assignment = {**unassigned, "plan_code": "warehouse"}
+    for invalid in (0, -1, True, "2", 2**31):
+        assert client.post(endpoint, headers=operator, json={**assignment, "active_warehouse_limit": invalid}).status_code == 400
+    assert client.post(endpoint, headers=operator, json=assignment).status_code == 200
+    assert client.post(endpoint, headers=operator, json=assignment).status_code == 409
+
+    saved = client.get(endpoint, headers=operator).json["subscriptions"][0]
+    assert saved["active_warehouse_limit"] == 2
+    renewal = {key: value for key, value in saved.items() if key not in {"active_warehouse_limit", "lifecycle"}}
+    assert client.post(endpoint, headers=operator, json={**renewal, "payment_status": "pending"}).status_code == 200
+    retained = client.get(endpoint, headers=operator).json["subscriptions"][0]
+    assert retained["active_warehouse_limit"] == 2
+    retained.pop("lifecycle")
+
+    assert client.post(endpoint, headers=operator, json={**retained, "active_warehouse_limit": None}).status_code == 200
+    result = client.get(endpoint + "?tenant=alpha", headers=operator).json
+    assert result["subscriptions"][0]["active_warehouse_limit"] is None
+    assert result["history"][0]["previous"]["active_warehouse_limit"] == 2
+    assert result["history"][0]["current"]["active_warehouse_limit"] is None
 
 
 def test_tracks_versions_without_changing_subscription(console):

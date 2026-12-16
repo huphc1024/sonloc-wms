@@ -4,12 +4,18 @@ import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 
-const EMPTY = { tenant: '', renewal_date: '', payment_status: 'pending', plan_code: null, revision: 0, note: '' };
+const EMPTY = { tenant: '', renewal_date: '', payment_status: 'pending', plan_code: null, active_warehouse_limit: null, grace_days: null, service_ended: false, revision: 0, note: '' };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RENEWAL_TERMS = ['expired', 'due', 'upcoming', 'active'];
 const PAYMENT_STATUSES = ['pending', 'paid', 'failed'];
 const LABELS = {
   vi: {
+    lifecycle: 'Quyền sử dụng', graceDays: 'Số ngày ân hạn', grace: 'Đang ân hạn',
+    graceHint: 'Để trống để chỉ theo dõi. Nhập 0 để chuyển sang chỉ đọc ngay sau ngày gia hạn.',
+    read_only: 'Chỉ đọc', ended: 'Đã kết thúc', renewal_due: 'Sắp đến hạn',
+    overdue: 'Quá hạn · đang theo dõi', serviceEnded: 'Kết thúc dịch vụ',
+    lifecycleSync: 'Đồng bộ lại tenant để áp dụng thay đổi quyền sử dụng.',
+    warehouseLimit: 'Hạn mức kho', planDefault: 'Theo gói',
     plan: 'Gói thuê bao', unassigned: 'Chưa gán gói',
     tenant: 'Mã doanh nghiệp', renewal: 'Ngày gia hạn', payment: 'Thanh toán', term: 'Kỳ thuê bao',
     pending: 'Chờ thanh toán', paid: 'Đã thanh toán', failed: 'Thanh toán thất bại',
@@ -24,6 +30,12 @@ const LABELS = {
     saved: 'Đã lưu thuê bao.', empty: 'Chưa có hồ sơ thuê bao.',
   },
   en: {
+    lifecycle: 'Service access', graceDays: 'Grace period in days', grace: 'In grace period',
+    graceHint: 'Leave blank to track only. Enter 0 for read-only access starting the day after renewal is due.',
+    read_only: 'Read-only', ended: 'Ended', renewal_due: 'Renewal due soon',
+    overdue: 'Overdue · tracking only', serviceEnded: 'End service',
+    lifecycleSync: 'Sync the tenant again to apply service access changes.',
+    warehouseLimit: 'Warehouse limit', planDefault: 'Plan default',
     plan: 'Subscription plan', unassigned: 'Unassigned',
     tenant: 'Company code', renewal: 'Renewal date', payment: 'Payment', term: 'Term',
     pending: 'Pending', paid: 'Paid', failed: 'Payment failed',
@@ -82,7 +94,8 @@ export default function Subscriptions() {
 
   function select(row) {
     setTenant(row.tenant);
-    setForm({ ...row, note: '' });
+    const { lifecycle: _LIFECYCLE, ...subscription } = row;
+    setForm({ ...subscription, note: '' });
     setError('');
     setSaved(false);
   }
@@ -112,10 +125,16 @@ export default function Subscriptions() {
 
   const plans = data?.plans ?? [];
   const planLabel = (code) => plans.find((plan) => plan.code === code)?.name ?? code ?? labels.unassigned;
+  const planLimit = (code) => plans.find((plan) => plan.code === code)?.default_active_warehouse_limit;
   const describe = (record) => {
     if (!record) return labels.create;
     const details = [record.renewal_date, labels[record.payment_status]];
     if (Object.hasOwn(record, 'plan_code')) details.push(planLabel(record.plan_code));
+    if (Object.hasOwn(record, 'active_warehouse_limit')) {
+      details.push(record.active_warehouse_limit ?? labels.planDefault);
+    }
+    if (record.grace_days != null) details.push(`${labels.graceDays} ${record.grace_days}`);
+    if (record.service_ended) details.push(labels.ended);
     return details.join(' · ');
   };
   const tenantQuery = search.trim().toLowerCase();
@@ -127,9 +146,12 @@ export default function Subscriptions() {
   const columns = [
     { key: 'tenant', label: labels.tenant, render: (row) => <button type="button" className="btn btn-sm" disabled={pending || saving} onClick={() => select(row)}>{row.tenant}</button> },
     { key: 'plan_code', label: labels.plan, render: (row) => planLabel(row.plan_code) },
+    { key: 'active_warehouse_limit', label: labels.warehouseLimit,
+      render: (row) => row.active_warehouse_limit ?? planLimit(row.plan_code) ?? '–' },
     { key: 'renewal_date', label: labels.renewal },
     { key: 'payment_status', label: labels.payment, render: (row) => labels[row.payment_status] },
     { key: 'term', label: labels.term, render: (row) => labels[renewalTerm(row.renewal_date, data.today)] },
+    { key: 'lifecycle', label: labels.lifecycle, render: (row) => labels[row.lifecycle] },
   ];
 
   return <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16 }}>
@@ -176,6 +198,29 @@ export default function Subscriptions() {
           <option value="" disabled={Boolean(data?.subscriptions.find((row) => row.tenant === form.tenant)?.plan_code)}>{labels.unassigned}</option>
           {plans.map((plan) => <option key={plan.code} value={plan.code}>{plan.name}</option>)}
         </select>
+      </label>
+      {form.plan_code && <label className="form-group">{labels.warehouseLimit}
+        <input className="form-input" type="number" min={1} max={2147483647} step={1}
+          placeholder={String(planLimit(form.plan_code) ?? '')}
+          value={form.active_warehouse_limit ?? ''}
+          onChange={(event) => setForm({
+            ...form, active_warehouse_limit: event.target.value === '' ? null : event.target.valueAsNumber,
+          })}
+        />
+      </label>}
+      <label className="form-group">{labels.graceDays}
+        <input className="form-input" type="number" min={0} max={90} step={1}
+          value={form.grace_days ?? ''}
+          aria-describedby="subscription-grace-hint"
+          onChange={(event) => setForm({ ...form, grace_days: event.target.value === '' ? null : event.target.valueAsNumber })}
+        />
+        <small id="subscription-grace-hint">{labels.graceHint}</small>
+      </label>
+      <label className="form-group">
+        <span><input type="checkbox" checked={form.service_ended}
+          onChange={(event) => setForm({ ...form, service_ended: event.target.checked })}
+        /> {labels.serviceEnded}</span>
+        <small>{labels.lifecycleSync}</small>
       </label>
       <label className="form-group">{labels.note}<textarea className="form-input" maxLength={500} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></label>
       <button type="submit" className="btn btn-primary" disabled={saving}>{t('common.save')}</button>{' '}

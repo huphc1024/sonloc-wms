@@ -6,10 +6,15 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-from zoneinfo import ZoneInfo
 
 from flask import current_app, g
 from sqlalchemy import text
+
+from services.subscription_lifecycle import subscription_lifecycle, subscription_today
+
+
+class SubscriptionQuotaRequiresPlan(ValueError):
+    pass
 
 
 def can_manage_subscriptions():
@@ -34,7 +39,8 @@ def initialize_subscription_database(path):
                 renewal_date TEXT NOT NULL,
                 payment_status TEXT NOT NULL CHECK (payment_status IN ('pending','paid','failed')),
                 revision INTEGER NOT NULL,
-                plan_code TEXT
+                plan_code TEXT,
+                active_warehouse_limit INTEGER CHECK (active_warehouse_limit BETWEEN 1 AND 2147483647)
             );
             CREATE TABLE IF NOT EXISTS subscription_history (
                 id INTEGER PRIMARY KEY,
@@ -70,8 +76,18 @@ def initialize_subscription_database(path):
             CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
                 ON tenant_environment_history(tenant, id DESC);
         """)
-        if not any(row[1] == "plan_code" for row in db.execute("PRAGMA table_info(subscriptions)")):
+        columns = {row[1] for row in db.execute("PRAGMA table_info(subscriptions)")}
+        if "plan_code" not in columns:
             db.execute("ALTER TABLE subscriptions ADD COLUMN plan_code TEXT")
+        if "active_warehouse_limit" not in columns:
+            db.execute("""
+                ALTER TABLE subscriptions ADD COLUMN active_warehouse_limit INTEGER
+                CHECK (active_warehouse_limit BETWEEN 1 AND 2147483647)
+            """)
+        if "grace_days" not in columns:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN grace_days INTEGER CHECK (grace_days BETWEEN 0 AND 90)")
+        if "service_ended" not in columns:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN service_ended INTEGER NOT NULL DEFAULT 0 CHECK (service_ended IN (0, 1))")
 
 
 def connect():
@@ -83,6 +99,7 @@ def connect():
 
 
 def list_subscriptions(tenant):
+    today = subscription_today()
     with closing(connect()) as db:
         db.execute("BEGIN")
         subscriptions = [dict(row) for row in db.execute(
@@ -96,9 +113,14 @@ def list_subscriptions(tenant):
             )
         ]
     return {
-        "subscriptions": subscriptions,
+        "subscriptions": [
+            {**row, "service_ended": bool(row["service_ended"]), "lifecycle": subscription_lifecycle(
+                row["renewal_date"], row["grace_days"], row["service_ended"], today,
+            )}
+            for row in subscriptions
+        ],
         "history": history,
-        "today": datetime.now(ZoneInfo("Asia/Bangkok")).date().isoformat(),
+        "today": today.isoformat(),
     }
 
 
@@ -108,15 +130,28 @@ def save_subscription(tenant, current, revision, note):
         row = db.execute("SELECT * FROM subscriptions WHERE tenant = ?", (tenant,)).fetchone()
         if revision != (row["revision"] if row else 0):
             return False
-        current = {**current, "plan_code": current.get("plan_code") or (row["plan_code"] if row else None)}
+        current = {
+            "active_warehouse_limit": row["active_warehouse_limit"] if row else None,
+            "grace_days": row["grace_days"] if row else None,
+            "service_ended": bool(row["service_ended"]) if row else False,
+            **current,
+            "plan_code": current.get("plan_code") or (row["plan_code"] if row else None),
+        }
+        if current["active_warehouse_limit"] is not None and current["plan_code"] is None:
+            raise SubscriptionQuotaRequiresPlan("Assign a plan before setting the warehouse limit.")
         previous = {key: row[key] for key in current} if row else None
         if previous != current:
             db.execute("""
-                INSERT INTO subscriptions (tenant, renewal_date, payment_status, plan_code, revision)
-                VALUES (:tenant, :renewal_date, :payment_status, :plan_code, :revision)
+                INSERT INTO subscriptions (
+                    tenant, renewal_date, payment_status, plan_code, active_warehouse_limit,
+                    grace_days, service_ended, revision
+                )
+                VALUES (:tenant, :renewal_date, :payment_status, :plan_code, :active_warehouse_limit,
+                        :grace_days, :service_ended, :revision)
                 ON CONFLICT (tenant) DO UPDATE SET renewal_date = excluded.renewal_date,
                     payment_status = excluded.payment_status, plan_code = excluded.plan_code,
-                    revision = excluded.revision
+                    active_warehouse_limit = excluded.active_warehouse_limit, grace_days = excluded.grace_days,
+                    service_ended = excluded.service_ended, revision = excluded.revision
             """, {**current, "tenant": tenant, "revision": revision + 1})
             db.execute("""
                 INSERT INTO subscription_history (tenant, changed_at, operator, previous, current, note)

@@ -10,8 +10,9 @@ from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_vali
 from middleware.auth_middleware import require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
-from services.saas_plans import SERVICE_PLANS
+from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS
 from services.saas_subscriptions import (
+    SubscriptionQuotaRequiresPlan,
     can_manage_subscriptions,
     list_subscriptions,
     list_tenant_environments,
@@ -28,6 +29,9 @@ class SaveSubscriptionRequest(BaseModel):
     revision: int = Field(ge=0, le=2**53 - 1)
     note: str = Field(default="", max_length=500)
     plan_code: str | None = None
+    active_warehouse_limit: int | None = Field(default=None, strict=True, ge=1, le=MAX_ACTIVE_WAREHOUSE_LIMIT)
+    grace_days: int | None = Field(default=None, strict=True, ge=0, le=90)
+    service_ended: bool = Field(default=False, strict=True)
 
     @field_validator("plan_code")
     @classmethod
@@ -87,7 +91,14 @@ def _save_subscription(validated):
         "payment_status": validated.payment_status,
         "plan_code": validated.plan_code,
     }
-    if not save_subscription(validated.tenant, current, validated.revision, validated.note.strip()):
+    for field in ("active_warehouse_limit", "grace_days", "service_ended"):
+        if field in validated.model_fields_set:
+            current[field] = getattr(validated, field)
+    try:
+        saved = save_subscription(validated.tenant, current, validated.revision, validated.note.strip())
+    except SubscriptionQuotaRequiresPlan:
+        return jsonify({"error": "warehouse_limit_requires_plan"}), 400
+    if not saved:
         return jsonify({"error": "subscription_conflict"}), 409
     return jsonify({"saved": True})
 

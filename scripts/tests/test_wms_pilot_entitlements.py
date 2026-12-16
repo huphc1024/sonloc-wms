@@ -67,6 +67,21 @@ def test_managed_start_applies_catalog_limit_and_keeps_registry_private(tmp_path
     assert registered.read_bytes() == registry_before
 
 
+@pytest.mark.parametrize("quota", [2, "invalid"])
+def test_managed_start_validates_subscription_override(tmp_path, registered, monkeypatch, quota):
+    with closing(sqlite3.connect(registered)) as db, db:
+        db.execute("ALTER TABLE subscriptions ADD COLUMN active_warehouse_limit INTEGER")
+        db.execute("UPDATE subscriptions SET active_warehouse_limit = ? WHERE tenant = 'alpha'", (quota,))
+    calls = launch(monkeypatch, configuration(tmp_path), "--subscriptions-db", registered)
+    if quota == 2:
+        assert launcher.main() == 0
+        assert calls[0][1]["env"]["WMS_ACTIVE_WAREHOUSE_LIMIT"] == "2"
+    else:
+        with pytest.raises(SystemExit):
+            launcher.main()
+        assert not calls
+
+
 @pytest.mark.parametrize(("tenant", "db_name", "message"), [
     ("beta", None, "no assigned subscription plan"),
     ("gamma", None, "unsupported subscription plan"),
@@ -116,7 +131,28 @@ def test_legacy_start_preserves_static_config(tmp_path, monkeypatch):
     assert call["env"]["WMS_ACTIVE_WAREHOUSE_LIMIT"] == "9"
 
 
-def test_compose_start_passes_api_only_overlay_and_waits(tmp_path, registered, monkeypatch):
+def test_managed_start_passes_only_the_matching_lifecycle(tmp_path, registered, monkeypatch):
+    with closing(sqlite3.connect(registered)) as db, db:
+        db.executescript("""
+            ALTER TABLE subscriptions ADD COLUMN renewal_date TEXT;
+            ALTER TABLE subscriptions ADD COLUMN grace_days INTEGER;
+            ALTER TABLE subscriptions ADD COLUMN service_ended INTEGER DEFAULT 0;
+            UPDATE subscriptions SET renewal_date = '2027-02-01', grace_days = 0 WHERE tenant = 'alpha';
+            UPDATE subscriptions SET renewal_date = '2028-01-01', service_ended = 1 WHERE tenant = 'beta';
+        """)
+    calls = launch(monkeypatch, configuration(tmp_path), "--subscriptions-db", registered)
+    assert launcher.main() == 0
+    assert json.loads(calls[0][1]["env"]["WMS_SUBSCRIPTION_POLICY"]) == {
+        "renewal_date": "2027-02-01", "grace_days": 0, "service_ended": False,
+    }
+
+
+@pytest.mark.parametrize("quota", [None, 2])
+def test_compose_start_passes_api_only_overlay_and_waits(tmp_path, registered, monkeypatch, quota):
+    if quota is not None:
+        with closing(sqlite3.connect(registered)) as db, db:
+            db.execute("ALTER TABLE subscriptions ADD COLUMN active_warehouse_limit INTEGER")
+            db.execute("UPDATE subscriptions SET active_warehouse_limit = ? WHERE tenant = 'alpha'", (quota,))
     path = configuration(tmp_path)
     path.write_text(path.read_text(encoding="utf-8").replace("FLASK_PORT=5511\n", ""), encoding="utf-8")
     local_calls = launch(monkeypatch, path, "--subscriptions-db", registered, "--compose")
@@ -136,7 +172,7 @@ def test_compose_start_passes_api_only_overlay_and_waits(tmp_path, registered, m
     assert "COMPOSE_ENV_FILES" not in kwargs["env"]
     assert json.loads(kwargs["input"]) == {"services": {"api": {"environment": {
         "WMS_PILOT_TENANT": "alpha", "WMS_PILOT_MANAGED": "1",
-        "WMS_SERVICE_PLAN": "warehouse", "WMS_ACTIVE_WAREHOUSE_LIMIT": "1",
+        "WMS_SERVICE_PLAN": "warehouse", "WMS_ACTIVE_WAREHOUSE_LIMIT": str(quota or 1),
     }}}}
 
 
