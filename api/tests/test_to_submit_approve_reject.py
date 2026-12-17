@@ -388,7 +388,22 @@ class TestApprove:
 
         _, source_headers = receiver_at(1)
         receiver, destination_headers = receiver_at(2)
-        receive_path = f"/api/admin/transfer-orders/{to_id}/receive"
+        detail_path = f"/api/admin/transfer-orders/{to_id}"
+        assert client.get("/api/admin/warehouses", headers=destination_headers).status_code == 403
+        detail = client.get(detail_path, headers=destination_headers)
+        rows = client.get(
+            "/api/admin/transfer-orders?source_warehouse_id=1&destination_warehouse_id=2",
+            headers=destination_headers,
+        )
+        assert detail.status_code == rows.status_code == 200
+        detail_order = detail.get_json()["transfer_order"]
+        list_order = next(row for row in rows.get_json()["transfer_orders"] if row["to_id"] == to_id)
+        for order in (detail_order, list_order):
+            assert order["source_warehouse_code"] == "APT-LAB"
+            assert order["destination_warehouse_code"] == "VIRTUAL"
+        assert detail_order["can_receive"] is True
+
+        receive_path = f"{detail_path}/receive"
         assert client.post(receive_path, headers=source_headers).status_code == 403
         for _ in range(2):
             response = client.post(receive_path, headers=destination_headers)

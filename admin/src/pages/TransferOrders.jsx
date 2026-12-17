@@ -329,17 +329,21 @@ export default function TransferOrders() {
     return [{ warehouse_id: '', warehouse_code: 'Any', warehouse_name: '' }, ...warehouses];
   }, [warehouses]);
 
+  function warehouseCode(id, code) {
+    return code || warehouses.find((warehouse) => warehouse.warehouse_id === id)?.warehouse_code || id;
+  }
+
   const columns = [
     { key: 'to_number', labelKey: 'transferOrders.number', mono: true },
     {
       key: 'source_warehouse_id',
       labelKey: 'transferOrders.source',
-      render: (r) => warehouses.find((w) => w.warehouse_id === r.source_warehouse_id)?.warehouse_code || r.source_warehouse_id,
+      render: (r) => warehouseCode(r.source_warehouse_id, r.source_warehouse_code),
     },
     {
       key: 'destination_warehouse_id',
       labelKey: 'transferOrders.dest',
-      render: (r) => warehouses.find((w) => w.warehouse_id === r.destination_warehouse_id)?.warehouse_code || r.destination_warehouse_id,
+      render: (r) => warehouseCode(r.destination_warehouse_id, r.destination_warehouse_code),
     },
     { key: 'status', labelKey: 'common.status', render: (r) => r.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={r.status} /> },
     { key: 'created_by', labelKey: 'transferOrders.createdBy' },
@@ -424,9 +428,9 @@ export default function TransferOrders() {
           )}
           <div className="detail-grid" style={{ marginBottom: 16 }}>
             <span className="detail-label">{t('transferOrders.sourceWh')}</span>
-            <span>{warehouses.find((w) => w.warehouse_id === selected.source_warehouse_id)?.warehouse_code || selected.source_warehouse_id}</span>
+            <span>{warehouseCode(selected.source_warehouse_id, selected.source_warehouse_code)}</span>
             <span className="detail-label">{t('transferOrders.destWh')}</span>
-            <span>{warehouses.find((w) => w.warehouse_id === selected.destination_warehouse_id)?.warehouse_code || selected.destination_warehouse_id}</span>
+            <span>{warehouseCode(selected.destination_warehouse_id, selected.destination_warehouse_code)}</span>
             <span className="detail-label">{t('common.status')}</span>
             <span>{selected.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={selected.status} />}</span>
             <span className="detail-label">{t('transferOrders.createdBy')}</span>

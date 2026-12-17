@@ -139,6 +139,8 @@ Mỗi lần giải phóng ghi đúng một nhật ký. Tài khoản thiếu quy�
 
 Với tài khoản chỉ có trang Phiếu chuyển kho, chi tiết phiếu hiển thị ID kho khi trang Kho chưa được cấp quyền. Hai tài khoản kho đích vẫn xác nhận nhận đủ thành công.
 
+**Nghiệm thu độc lập bản sửa sau `95e3555` ngày 17/12/2026.** Test Lead xác nhận PASS trên Chrome, build Admin và 23/23 kiểm thử PostgreSQL 18.4 tổng hợp. Danh sách và chi tiết Phiếu chuyển kho hiển thị `WH-01` và `WH-02` cho tài khoản chỉ có quyền Phiếu chuyển kho dù API danh mục kho trả `403`. Kho nguồn bị từ chối nhận hàng. Kho đích đóng phiếu thành công, và lần xác nhận lặp giữ nguyên tồn Staging cùng đúng một nhật ký `TO_CLOSED`.
+
 
 ### Chạy lại M22 ngày 16/12/2026
 

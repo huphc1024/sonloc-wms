@@ -137,6 +137,25 @@ def _serialise_to_approval(row) -> dict:
 # ----------------------------------------------------------------------
 
 
+_ADMIN_HEADER_QUERY = """
+    SELECT t.to_id, t.to_number, t.source_warehouse_id, t.destination_warehouse_id,
+           t.status, t.created_by, t.notes, t.external_id, t.created_at, t.updated_at,
+           src.warehouse_code AS source_warehouse_code,
+           dest.warehouse_code AS destination_warehouse_code
+      FROM transfer_orders t
+      JOIN warehouses src ON src.warehouse_id = t.source_warehouse_id
+      JOIN warehouses dest ON dest.warehouse_id = t.destination_warehouse_id
+"""
+
+
+def _serialise_admin_header(row) -> dict:
+    return {
+        **_serialise_to_header(row),
+        "source_warehouse_code": row.source_warehouse_code,
+        "destination_warehouse_code": row.destination_warehouse_code,
+    }
+
+
 @admin_bp.route("/transfer-orders", methods=["GET"])
 @require_auth
 @require_admin_or_page_permission("transfer-orders")
@@ -151,19 +170,19 @@ def list_transfer_orders():
 
     where_clauses, params = [], {}
     if status_filter:
-        where_clauses.append("status = :status")
+        where_clauses.append("t.status = :status")
         params["status"] = status_filter
     if source_warehouse:
-        where_clauses.append("source_warehouse_id = :swid")
+        where_clauses.append("t.source_warehouse_id = :swid")
         params["swid"] = source_warehouse
     if destination_warehouse:
-        where_clauses.append("destination_warehouse_id = :dwid")
+        where_clauses.append("t.destination_warehouse_id = :dwid")
         params["dwid"] = destination_warehouse
 
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
     total = g.db.execute(
-        text(f"SELECT COUNT(*) FROM transfer_orders {where_sql}"),
+        text(f"SELECT COUNT(*) FROM transfer_orders t {where_sql}"),
         params,
     ).scalar()
     pages = max(1, math.ceil(total / per_page)) if total else 1
@@ -173,10 +192,8 @@ def list_transfer_orders():
     rows = g.db.execute(
         text(
             f"""
-            SELECT to_id, to_number, source_warehouse_id, destination_warehouse_id,
-                   status, created_by, notes, external_id, created_at, updated_at
-              FROM transfer_orders {where_sql}
-             ORDER BY to_id DESC
+            {_ADMIN_HEADER_QUERY} {where_sql}
+             ORDER BY t.to_id DESC
              LIMIT :limit OFFSET :offset
             """
         ),
@@ -184,7 +201,7 @@ def list_transfer_orders():
     ).fetchall()
 
     return jsonify({
-        "transfer_orders": [_serialise_to_header(r) for r in rows],
+        "transfer_orders": [_serialise_admin_header(r) for r in rows],
         "total": total,
         "page": page,
         "per_page": per_page,
@@ -198,13 +215,7 @@ def list_transfer_orders():
 @with_db
 def get_transfer_order(to_id):
     header = g.db.execute(
-        text(
-            """
-            SELECT to_id, to_number, source_warehouse_id, destination_warehouse_id,
-                   status, created_by, notes, external_id, created_at, updated_at
-              FROM transfer_orders WHERE to_id = :tid
-            """
-        ),
+        text(f"{_ADMIN_HEADER_QUERY} WHERE t.to_id = :tid"),
         {"tid": to_id},
     ).fetchone()
     if not header:
@@ -243,7 +254,7 @@ def get_transfer_order(to_id):
     can_receive, _ = check_warehouse_access(header.destination_warehouse_id)
     return jsonify({
         "transfer_order": {
-            **_serialise_to_header(header),
+            **_serialise_admin_header(header),
             "can_receive": can_receive and header.status == TO_STATUS_APPROVED,
         },
         "lines": [_serialise_to_line(r) for r in lines],
