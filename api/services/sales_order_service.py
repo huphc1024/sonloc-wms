@@ -31,6 +31,7 @@ request (unit tests that call cancel_sales_order directly) the emit
 is skipped.
 """
 
+import json
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -207,175 +208,208 @@ def create_rma(db, *, original_so_id: int, lines, created_by: str, memo=None) ->
     return {"so_id": rma_so_id, "so_number": so_number}
 
 
+class RmaConflict(ValueError):
+    """A stale receipt or an idempotency conflict requires a refresh."""
+
+
+def rma_receiving_detail(db, so, allowed_warehouse_ids):
+    bins = db.execute(text("""
+        SELECT b.bin_id, b.bin_code, b.bin_type
+          FROM bins b JOIN warehouses w USING (warehouse_id)
+         WHERE b.warehouse_id = :wid AND w.is_active AND b.is_active
+           AND b.bin_type IN ('Staging', 'Quarantine')
+         ORDER BY b.bin_code, b.bin_id
+    """), {"wid": so.warehouse_id}).all()
+    # Legacy receipts could be booked at another warehouse. Scope those
+    # individually, while all new destinations stay on the order's warehouse.
+    history = db.execute(text("""
+        SELECT r.receipt_id, r.so_line_id, coalesce(r.rma_bin_code, b.bin_code) AS bin_code,
+               r.quantity_received AS quantity, r.rma_disposition AS disposition,
+               CASE WHEN r.rma_disposition = 'quarantine' THEN r.notes END AS reason,
+               r.received_by, r.received_at
+          FROM item_receipts r JOIN bins b USING (bin_id)
+         WHERE r.so_id = :sid AND (:unrestricted OR r.warehouse_id = ANY(:scope))
+         ORDER BY r.receipt_id
+    """), {"sid": so.so_id, "unrestricted": allowed_warehouse_ids is None,
+           "scope": allowed_warehouse_ids or []}).mappings()
+    return {
+        "rma_receiving": {
+            "warehouse_id": so.warehouse_id,
+            "can_receive": bool(bins) and not so.voided_at and so.status in (SO_OPEN, RMA_STATUS_PARTIALLY_RECEIVED),
+            "good_bins": [{"bin_id": b.bin_id, "bin_code": b.bin_code} for b in bins if b.bin_type == "Staging"],
+            "quarantine_bins": [{"bin_id": b.bin_id, "bin_code": b.bin_code} for b in bins if b.bin_type == "Quarantine"],
+        },
+        "rma_receipts": [
+            {**row, "received_at": row["received_at"].isoformat() if row["received_at"] else None}
+            for row in history
+        ],
+    }
+
+
+def _receipt_result(ids, status):
+    return {"receipt_id": ids[0], "receipt_ids": ids, "status": status}
+
+
+def _rma_replay(db, key, so_id, payload, request, username, allowed_warehouse_ids):
+    # Serialize even when a key is reused across unrelated orders.
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+    prior = db.execute(text("""
+        SELECT so_id, payload, result_status FROM rma_receipt_requests WHERE receipt_key = :key
+    """), {"key": key}).first()
+    if prior:
+        if prior.so_id != so_id or prior.payload != payload:
+            raise RmaConflict("Receipt key already used with a different request")
+        ids = db.execute(text("""
+            SELECT receipt_id FROM item_receipts WHERE rma_receipt_key = :key ORDER BY receipt_id
+        """), {"key": key}).scalars().all()
+        return _receipt_result(ids, prior.result_status)
+
+    # Older clients used the UUID directly as item_receipts.external_id.
+    old = db.execute(text("""
+        SELECT r.*, s.status FROM item_receipts r LEFT JOIN sales_orders s USING (so_id)
+         WHERE r.external_id = :key
+    """), {"key": key}).first()
+    if old:
+        if (request.receipt_key or old.rma_receipt_key or old.so_id != so_id
+                or (allowed_warehouse_ids is not None and old.warehouse_id not in allowed_warehouse_ids)
+                or old.item_id != request.item_id or old.bin_id != request.bin_id
+                or old.quantity_received != request.quantity or old.warehouse_id != request.warehouse_id
+                or old.notes != request.notes or old.received_by != username
+                or (request.so_line_id and old.so_line_id != request.so_line_id)):
+            raise RmaConflict("Receipt key already used with a different request")
+        status = db.execute(text("""
+            SELECT details->>'rma_status' FROM audit_log
+             WHERE entity_type = 'SO' AND entity_id = :sid AND action_type = 'RETURN_RECEIVE'
+               AND details->>'receipt_id' = :rid LIMIT 1
+        """), {"sid": so_id, "rid": str(old.receipt_id)}).scalar()
+        return _receipt_result([old.receipt_id], status or old.status)
+    return None
+
+
+def _rma_groups(db, warehouse_id, request):
+    """Validate every physical destination before any receipt or stock write."""
+    if request.receipt_key:
+        groups = [
+            ("good", request.good_bin_id, request.good_qty, None),
+            ("quarantine", request.quarantine_bin_id, request.received_qty - request.good_qty,
+             (request.quarantine_reason or "").strip()),
+        ]
+    else:
+        groups = [(None, request.bin_id, request.quantity, request.notes)]
+    bins = db.execute(text("""
+        SELECT b.bin_id, b.bin_type, b.bin_code, w.warehouse_code
+          FROM bins b JOIN warehouses w USING (warehouse_id)
+         WHERE b.bin_id = ANY(:ids) AND b.warehouse_id = :wid AND b.is_active AND w.is_active
+         ORDER BY b.bin_id FOR SHARE OF b, w
+    """), {"ids": [bid for _, bid, qty, _ in groups if qty], "wid": warehouse_id})
+    by_id = {b.bin_id: b for b in bins}
+    result = []
+    for disposition, bid, qty, notes in groups:
+        if not qty:
+            continue
+        dest = by_id.get(bid)
+        if not dest:
+            raise ValueError("Receipt requires an active bin in the RMA warehouse")
+        actual = {"Staging": "good", "Quarantine": "quarantine"}.get(dest.bin_type)
+        if not actual or (disposition and disposition != actual):
+            raise ValueError("Invalid bin type for this return disposition")
+        if actual == "quarantine" and not (notes or "").strip():
+            raise ValueError("Quarantine reason required")
+        result.append((actual, dest, qty, notes))
+    return result
+
+
 def receive_rma(
-    db,
-    *,
-    rma_so_id: int,
-    item_id: int,
-    quantity: int,
-    warehouse_id: int,
-    bin_id: int,
-    received_by: str,
-    received_by_external_id: str,
-    source_txn_id,
-    notes: str | None = None,
-    idempotency_key: str | None = None,
+    db, *, rma_so_id: int, received_by: str, received_by_external_id: str, source_txn_id,
+    request=None, allowed_warehouse_ids=None, **legacy_fields,
 ) -> dict:
-    """Receive goods back against a return SO (the <orig>-RMA): one item into
-    one bin, mirroring PO receive. Records an item_receipts row, restocks
-    inventory to the destination bin, advances the return line's
-    quantity_received and the RMA status (OPEN -> PARTIALLY_RECEIVED ->
-    RECEIVED), writes an audit row, and emits return.received. The destination
-    bin/warehouse is the disposition signal a downstream ledger maps to its GL.
+    """Receive one line atomically. Direct callers may still pass the single-bin fields."""
+    from schemas.sales_orders import ReceiveRmaRequest
 
-    The caller (the admin route) resolves received_by_external_id +
-    source_txn_id from the request context and passes them in, so this stays
-    free of Flask globals and unit-testable. Returns {"receipt_id", "status"}.
-    """
-    # Local imports keep these lower-level services off the module import graph
-    # (avoids any import cycle through the service layer).
-    from services.audit_service import write_audit_log
-    from services.events_service import emit_event, resolve_source_external_id
-    from services.inventory_service import add_inventory
-
-    rma = db.execute(
-        text(
-            "SELECT so_number, external_id, parent_so_id "
-            "FROM sales_orders WHERE so_id = :sid AND order_type = :ot"
-        ),
-        {"sid": rma_so_id, "ot": ORDER_TYPE_RETURN},
-    ).fetchone()
+    if request is None:
+        request = ReceiveRmaRequest(**legacy_fields)
+    rma = db.execute(text("""
+        SELECT so_id, warehouse_id, external_id, parent_so_id, status, voided_at
+          FROM sales_orders WHERE so_id = :sid AND order_type = :ot FOR UPDATE
+    """), {"sid": rma_so_id, "ot": ORDER_TYPE_RETURN}).first()
     if rma is None:
         raise ValueError(f"RMA {rma_so_id} not found or not a return SO")
-    line = db.execute(
-        text(
-            "SELECT so_line_id, quantity_ordered, quantity_received "
-            "FROM sales_order_lines WHERE so_id = :sid AND item_id = :iid"
-        ),
-        {"sid": rma_so_id, "iid": item_id},
-    ).fetchone()
-    if line is None:
-        raise ValueError(f"item {item_id} is not on RMA {rma_so_id}")
+    if allowed_warehouse_ids is not None and rma.warehouse_id not in allowed_warehouse_ids:
+        raise PermissionError("Access denied for this warehouse")
 
-    # Idempotency: a stable idempotency_key (reused as the receipt's external_id,
-    # which is UNIQUE on item_receipts) lets a double-tap / retry no-op instead
-    # of double-restocking. Return the prior result without re-writing anything.
-    if idempotency_key:
-        prior = db.execute(
-            text("SELECT receipt_id FROM item_receipts WHERE external_id = :ext"),
-            {"ext": idempotency_key},
-        ).fetchone()
-        if prior:
-            status_row = db.execute(
-                text("SELECT status FROM sales_orders WHERE so_id = :sid"),
-                {"sid": rma_so_id},
-            ).fetchone()
-            return {
-                "receipt_id": prior.receipt_id,
-                "status": status_row.status if status_row else None,
-                "replayed": True,
-            }
+    key = str(request.receipt_key or request.idempotency_key or uuid.uuid4())
+    payload = request.model_dump(mode="json", exclude_none=True, exclude={"receipt_key", "idempotency_key"})
+    payload["receiver"] = str(received_by_external_id)
+    replay = _rma_replay(db, key, rma_so_id, payload, request, received_by, allowed_warehouse_ids)
+    if replay:
+        return replay
+    if request.warehouse_id is not None and request.warehouse_id != rma.warehouse_id:
+        raise ValueError("Destination must be in the RMA warehouse")
+    if rma.voided_at is not None or rma.status not in (SO_OPEN, RMA_STATUS_PARTIALLY_RECEIVED):
+        raise RmaConflict("Return is not open for receiving")
 
-    # Over-receipt guard: a return line can only take back what it ordered.
-    # Without this, a fat-fingered quantity restocks more inventory than ever
-    # shipped and pushes quantity_received past quantity_ordered.
-    remaining = int(line.quantity_ordered) - int(line.quantity_received)
-    if quantity > remaining:
-        raise ValueError(
-            f"cannot receive {quantity} of item {item_id}: only {remaining} of "
-            f"{line.quantity_ordered} remain on RMA {rma_so_id}"
-        )
+    lines = db.execute(text("""
+        SELECT so_line_id, item_id, quantity_ordered, quantity_received
+          FROM sales_order_lines WHERE so_id = :sid
+           AND (:lid IS NULL OR so_line_id = :lid) AND (:iid IS NULL OR item_id = :iid)
+         ORDER BY so_line_id FOR UPDATE
+    """), {"sid": rma_so_id, "lid": request.so_line_id, "iid": request.item_id}).all()
+    if len(lines) != 1:
+        raise ValueError("Select one matching RMA line by so_line_id")
+    line = lines[0]
+    total = request.received_qty or request.quantity
+    remaining = line.quantity_ordered - line.quantity_received
+    if total > remaining:
+        raise RmaConflict(f"Cannot receive {total}: only {remaining} of {line.quantity_ordered} remain")
+    groups = _rma_groups(db, rma.warehouse_id, request)
+    db.execute(text("""
+        UPDATE sales_order_lines SET quantity_received = quantity_received + :total WHERE so_line_id = :lid
+    """), {"total": total, "lid": line.so_line_id})
+    open_lines = db.execute(text("""
+        SELECT 1 FROM sales_order_lines WHERE so_id = :sid AND quantity_received < quantity_ordered LIMIT 1
+    """), {"sid": rma_so_id}).scalar()
+    status = RMA_STATUS_PARTIALLY_RECEIVED if open_lines else RMA_STATUS_RECEIVED
+    db.execute(text("UPDATE sales_orders SET status = :status WHERE so_id = :sid"),
+               {"status": status, "sid": rma_so_id})
+    db.execute(text("""
+        INSERT INTO rma_receipt_requests (receipt_key, so_id, payload, result_status)
+        VALUES (:key, :sid, CAST(:payload AS jsonb), :status)
+    """), {"key": key, "sid": rma_so_id, "payload": json.dumps(payload), "status": status})
+    ids = []
+    for disposition, dest, qty, notes in groups:
+        ids.append(_record_rma_receipt(
+            db, rma, line, dest, qty, disposition, notes, key, status,
+            received_by, received_by_external_id, source_txn_id,
+            external_id=key if not ids else str(uuid.uuid4()),
+        ))
+    return _receipt_result(ids, status)
 
-    # Validate the destination bin exists and belongs to warehouse_id. A bad
-    # bin_id otherwise 500s on the item_receipts FK; a bin in a DIFFERENT
-    # warehouse silently misfiles the restock into a mismatched (wh, bin).
-    binrow = db.execute(
-        text("SELECT warehouse_id FROM bins WHERE bin_id = :bid"),
-        {"bid": bin_id},
-    ).fetchone()
-    if binrow is None:
-        raise ValueError(f"bin {bin_id} not found")
-    if int(binrow.warehouse_id) != int(warehouse_id):
-        raise ValueError(
-            f"bin {bin_id} belongs to warehouse {binrow.warehouse_id}, not {warehouse_id}"
-        )
 
-    receipt = db.execute(
-        text(
-            """
-            INSERT INTO item_receipts (
-                so_id, so_line_id, item_id, quantity_received,
-                bin_id, warehouse_id, received_by, notes, external_id
-            ) VALUES (
-                :so_id, :so_line_id, :item_id, :qty,
-                :bin_id, :wh_id, :rcv, :notes, :ext
-            )
-            RETURNING receipt_id, external_id, received_at
-            """
-        ),
-        {
-            "so_id": rma_so_id, "so_line_id": line.so_line_id, "item_id": item_id,
-            "qty": quantity, "bin_id": bin_id, "wh_id": warehouse_id,
-            "rcv": received_by, "notes": notes,
-            "ext": idempotency_key or str(uuid.uuid4()),
-        },
-    ).fetchone()
+def _record_rma_receipt(db, rma, line, dest, quantity, disposition, notes, key, new_status,
+                        received_by, received_by_external_id, source_txn_id, *, external_id):
+    from services.events_service import resolve_source_external_id
 
-    add_inventory(db, item_id, bin_id, warehouse_id, quantity, None)
-
-    # quantity_received is denormalized (not re-derived from item_receipts at
-    # read time). Return receipts are deliberately append-only: there is no void
-    # path, because a void would not decrement this counter and would silently
-    # desync it from the receipts. To correct an over-receive, create a
-    # correcting RMA -- never void a return receipt.
-    db.execute(
-        text(
-            "UPDATE sales_order_lines "
-            "SET quantity_received = quantity_received + :q WHERE so_line_id = :lid"
-        ),
-        {"q": quantity, "lid": line.so_line_id},
-    )
-
-    open_lines = db.execute(
-        text(
-            "SELECT COUNT(*) FROM sales_order_lines "
-            "WHERE so_id = :sid AND quantity_received < quantity_ordered"
-        ),
-        {"sid": rma_so_id},
-    ).scalar()
-    new_status = (
-        RMA_STATUS_RECEIVED if open_lines == 0 else RMA_STATUS_PARTIALLY_RECEIVED
-    )
-    db.execute(
-        text("UPDATE sales_orders SET status = :st WHERE so_id = :sid"),
-        {"st": new_status, "sid": rma_so_id},
-    )
-
+    warehouse_id, item_id, bin_id = rma.warehouse_id, line.item_id, dest.bin_id
+    receipt = db.execute(text("""
+        INSERT INTO item_receipts (
+            so_id, so_line_id, item_id, quantity_received, bin_id, warehouse_id, received_by,
+            notes, external_id, rma_receipt_key, rma_disposition, rma_bin_code
+        ) VALUES (:sid, :lid, :item, :qty, :bid, :wid, :user, :notes, :ext, :key, :kind, :code)
+        RETURNING receipt_id, external_id, received_at
+    """), {"sid": rma.so_id, "lid": line.so_line_id, "item": item_id, "qty": quantity, "bid": bin_id,
+           "wid": warehouse_id, "user": received_by, "notes": notes, "ext": external_id,
+           "key": key, "kind": disposition, "code": dest.bin_code}).one()
+    after = add_inventory(db, item_id, bin_id, warehouse_id, quantity, None)
     write_audit_log(
-        db,
-        action_type=ACTION_RETURN_RECEIVE,
-        entity_type="SO",
-        entity_id=rma_so_id,
-        user_id=received_by,
-        warehouse_id=warehouse_id,
+        db, action_type=ACTION_RETURN_RECEIVE, entity_type="SO", entity_id=rma.so_id,
+        user_id=received_by, warehouse_id=warehouse_id,
         details={
-            "item_id": item_id,
-            "quantity": quantity,
-            "bin_id": bin_id,
-            "receipt_id": receipt.receipt_id,
-            "so_line_id": line.so_line_id,
-            "rma_status": new_status,
+            "item_id": item_id, "quantity": quantity, "bin_id": bin_id, "bin_code": dest.bin_code,
+            "receipt_id": receipt.receipt_id, "so_line_id": line.so_line_id, "rma_status": new_status,
+            "receipt_key": key, "disposition": disposition, "before": after - quantity, "after": after,
+            "reason": notes if disposition == "quarantine" else None,
         },
     )
-
-    wh = db.execute(
-        text("SELECT warehouse_code FROM warehouses WHERE warehouse_id = :w"),
-        {"w": warehouse_id},
-    ).fetchone()
-    bn = db.execute(
-        text("SELECT bin_code FROM bins WHERE bin_id = :b"),
-        {"b": bin_id},
-    ).fetchone()
     item_row = db.execute(
         text("SELECT external_id FROM items WHERE item_id = :i"),
         {"i": item_id},
@@ -405,8 +439,8 @@ def receive_rma(
             "receipt_external_id": str(receipt.external_id),
             "so_external_id": str(rma.external_id),
             "parent_so_external_id": parent_external_id,
-            "warehouse_code": wh.warehouse_code,
-            "bin_code": bn.bin_code,
+            "warehouse_code": dest.warehouse_code,
+            "bin_code": dest.bin_code,
             "lines": [
                 {"item_external_id": item_external_id, "quantity_received": quantity}
             ],
@@ -416,7 +450,7 @@ def receive_rma(
             .replace("+00:00", "Z"),
         },
     )
-    return {"receipt_id": receipt.receipt_id, "status": new_status}
+    return receipt.receipt_id
 
 
 def _get_default_receiving_bin(db) -> int:

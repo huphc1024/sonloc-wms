@@ -15,6 +15,7 @@ from constants import (
     SO_FRAUD_REVIEW, SO_WAITING_STOCK,
     TASK_PENDING, ADJ_PENDING, ADJ_APPROVED, ADJ_REASON_SHORT,
     ORDER_TYPE_BACKORDER,
+    ORDER_TYPE_RETURN,
     order_type_allows_fulfillment_ops,
     CANCEL_REASONS, CANCEL_REASON_OTHER, CANCEL_REASON_REFUNDED,
     COMPANY_TIMEZONE,
@@ -38,6 +39,7 @@ from constants import (
     ROLE_ADMIN,
 )
 from middleware.auth_middleware import (
+    check_warehouse_access,
     has_override,
     require_admin_or_page_permission,
     require_auth,
@@ -76,6 +78,8 @@ from services.events_service import (
 )
 from services.sales_order_service import (
     AdminPickError,
+    RmaConflict,
+    rma_receiving_detail,
     CancelNotAllowed,
     ReturnVoidNotAllowed,
     RevertNotAllowed,
@@ -923,6 +927,9 @@ def list_sales_orders():
     # every SO listing -- they are "deleted". Only return SOs ever carry
     # voided_at, so this never affects normal sales orders (voided_at NULL).
     where_clauses.append("so.voided_at IS NULL")
+    if g.current_user["role"] != ROLE_ADMIN:
+        where_clauses.append("(so.order_type IS DISTINCT FROM 'return' OR so.warehouse_id = ANY(:rma_scope))")
+        params["rma_scope"] = g.current_user["warehouse_ids"]
     status = request.args.get("status")
     warehouse_id = request.args.get("warehouse_id", type=int)
     # Opt-in order_type filter. The RMA admin page passes order_type=return to
@@ -1130,7 +1137,7 @@ def get_sales_order(so_id):
                    source_system,
                    order_origin,
                    carrier, tracking_number,
-                   order_type, parent_so_id,
+                   order_type, parent_so_id, voided_at,
                    (SELECT p.so_number FROM sales_orders p
                      WHERE p.so_id = sales_orders.parent_so_id) AS parent_so_number,
                    backorder_opened_at, backorder_fulfillable_at,
@@ -1149,6 +1156,13 @@ def get_sales_order(so_id):
     ).fetchone()
     if not so:
         return jsonify({"error": "Sales order not found"}), 404
+    rma_detail = {}
+    if so.order_type == ORDER_TYPE_RETURN:
+        allowed, denied = check_warehouse_access(so.warehouse_id)
+        if not allowed:
+            return denied
+        scope = None if g.current_user["role"] == ROLE_ADMIN else g.current_user["warehouse_ids"]
+        rma_detail = rma_receiving_detail(g.db, so, scope)
 
     lines = g.db.execute(
         text("""
@@ -1180,6 +1194,7 @@ def get_sales_order(so_id):
     ).fetchall()
 
     return jsonify({
+        **rma_detail,
         "sales_order": {
             "so_id": so.so_id, "so_number": so.so_number, "so_barcode": so.so_barcode,
             "customer_name": so.customer_name,
@@ -3331,6 +3346,12 @@ def create_rma_route(so_id, validated):
     """Create the <orig>-RMA goods-in SO (order_type=return) for the selected
     return lines against the original SO. Operational only: no money or goods
     move here; the warehouse receives against the RMA later."""
+    original = g.db.execute(text("SELECT warehouse_id FROM sales_orders WHERE so_id=:sid FOR SHARE"),
+                            {"sid": so_id}).first()
+    if original:
+        allowed, denied = check_warehouse_access(original.warehouse_id)
+        if not allowed:
+            return denied
     try:
         result = _create_rma(
             g.db,
@@ -3351,25 +3372,23 @@ def create_rma_route(so_id, validated):
 @validate_body(ReceiveRmaRequest)
 @with_db
 def receive_return_route(so_id, validated):
-    """Receive one item into one bin against the return SO (the <orig>-RMA at
-    so_id): restocks inventory, advances the RMA status, and emits
-    return.received with the destination bin/warehouse as the disposition
-    signal a downstream ledger maps to its GL."""
+    """Receive one RMA line, with one return.received/1 per physical receipt."""
     username = g.current_user["username"]
     try:
         result = _receive_rma(
             g.db,
             rma_so_id=so_id,
-            item_id=validated.item_id,
-            quantity=validated.quantity,
-            warehouse_id=validated.warehouse_id,
-            bin_id=validated.bin_id,
+            request=validated,
+            allowed_warehouse_ids=(None if g.current_user["role"] == ROLE_ADMIN
+                                   else g.current_user["warehouse_ids"]),
             received_by=username,
             received_by_external_id=get_user_external_id(g.db, username),
             source_txn_id=g.source_txn_id,
-            notes=validated.notes,
-            idempotency_key=validated.idempotency_key,
         )
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except RmaConflict as exc:
+        return jsonify({"error": str(exc)}), 409
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     g.db.commit()

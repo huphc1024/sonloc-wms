@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "1df9c1802418e4895a02b81026f402f01a2866dfd224dc08b5695c05693db828"
+    "sha256": "bbfc9ca2b6369f3a598043d9b8ea9f4aaeff44968f83d8f041108ec047b25a75"
   },
   "migrations": [
     {
@@ -468,6 +468,11 @@
       "id": 100,
       "filename": "100_transfer_receipts.sql",
       "sha256": "aa184ca145d555520e1cc4b8c6afd64aeae3af5951ab201eba1d3c80c0a829c8"
+    },
+    {
+      "id": 101,
+      "filename": "101_rma_receipt_classification.sql",
+      "sha256": "f4c8f6f753e9b15dd9fbcdf5c321328561a5c934efd658f5eea9b0de4c0b923b"
     }
   ]
 }

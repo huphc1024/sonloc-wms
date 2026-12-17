@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 
 # v1.8.0 (#288): per-component address fields. Names match the
@@ -62,17 +62,37 @@ class CreateRmaRequest(BaseModel):
 
 
 class ReceiveRmaRequest(BaseModel):
-    """Receive one item into one bin against a return SO (the <orig>-RMA)."""
-    item_id: int = Field(..., gt=0)
-    quantity: int = Field(..., gt=0, le=1000000)
-    warehouse_id: int = Field(..., gt=0)
-    bin_id: int = Field(..., gt=0)
+    """Classify one return line or accept the original single-bin request."""
+    so_line_id: Optional[StrictInt] = Field(None, gt=0)
+    receipt_key: Optional[UUID] = None
+    received_qty: Optional[StrictInt] = Field(None, gt=0, le=1000000)
+    good_qty: StrictInt = Field(0, ge=0, le=1000000)
+    good_bin_id: Optional[StrictInt] = Field(None, gt=0)
+    quarantine_bin_id: Optional[StrictInt] = Field(None, gt=0)
+    quarantine_reason: Optional[str] = Field(None, max_length=500)
+    item_id: Optional[StrictInt] = Field(None, gt=0)
+    quantity: Optional[StrictInt] = Field(None, gt=0, le=1000000)
+    warehouse_id: Optional[StrictInt] = Field(None, gt=0)
+    bin_id: Optional[StrictInt] = Field(None, gt=0)
     notes: Optional[str] = Field(None, max_length=500)
-    # Idempotency anchor -- a stable UUID the handheld generates once per receive
-    # action and re-sends on retry. Dedups on item_receipts.external_id (UNIQUE)
-    # so a double-tap doesn't double-restock. Optional for back-compat; when
-    # absent the server mints a fresh receipt external_id (non-idempotent).
-    idempotency_key: Optional[str] = Field(None, max_length=64)
+    idempotency_key: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def validate_receipt(self):
+        legacy = {"item_id", "quantity", "warehouse_id", "bin_id", "notes", "idempotency_key"}
+        if self.model_fields_set <= legacy | {"so_line_id"}:
+            if None in (self.item_id, self.quantity, self.warehouse_id, self.bin_id):
+                raise ValueError("Single-bin receipt requires item, quantity, warehouse and bin")
+            return self
+        if self.model_fields_set & legacy or not self.so_line_id or not self.receipt_key or not self.received_qty:
+            raise ValueError("Classified receipt requires line, receipt key and received quantity")
+        if self.good_qty > self.received_qty or (self.good_qty and not self.good_bin_id):
+            raise ValueError("Check good quantity and staging bin")
+        if self.good_qty < self.received_qty and (
+            not self.quarantine_bin_id or not (self.quarantine_reason or "").strip()
+        ):
+            raise ValueError("Quarantine bin and reason required")
+        return self
 
 
 class CreateSalesOrderRequest(BaseModel):

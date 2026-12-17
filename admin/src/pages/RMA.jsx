@@ -7,15 +7,40 @@ import Modal from '../components/Modal.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 import { useAuth } from '../auth.jsx';
 
-// A return SO (the <orig>-RMA) is received one item at a time into a chosen
-// disposition: the warehouse + bin decide whether the goods go back as
-// sellable stock or are held as defective / open-box. Sơn Lộc WMS carries that
-// location on the return.received event for a downstream ledger's GL.
 // CANCELLED is intentionally absent: there is no RMA-cancel action yet, and the
 // generic sales-order cancel unwinds allocation/picking, which is wrong for a
 // goods-in return. Re-add this filter once a proper RMA cancel exists, so the
 // dropdown never offers a state nothing can reach.
 const RMA_STATUS_OPTIONS = ['All', 'OPEN', 'PARTIALLY_RECEIVED', 'RECEIVED'];
+
+function newReceiptKey() {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  // getRandomValues is available when Admin runs on LAN HTTP.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+function eligibleBinId(bins, selectedId) {
+  if (bins.length === 1) return bins[0].bin_id;
+  return bins.find((bin) => String(bin.bin_id) === selectedId)?.bin_id;
+}
+
+function ReceiptBin({ label, bins, selectedId, onChange, empty }) {
+  if (bins.length === 0) return <p>{empty}</p>;
+  return (
+    <label>
+      {label}
+      <select className="form-select" value={eligibleBinId(bins, selectedId) ?? ''}
+        disabled={bins.length === 1} onChange={(event) => onChange(event.target.value)}>
+        {bins.length > 1 && <option value="">{empty}</option>}
+        {bins.map((bin) => <option key={bin.bin_id} value={bin.bin_id}>{bin.bin_code}</option>)}
+      </select>
+    </label>
+  );
+}
 
 export default function RMA() {
   const { t } = useLocale();
@@ -27,20 +52,14 @@ export default function RMA() {
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
   const [lines, setLines] = useState([]);
-  const [warehouses, setWarehouses] = useState([]);
-  const [dispWarehouseId, setDispWarehouseId] = useState('');
-  // The disposition bin is chosen via a searchable typeahead (mirrors the
-  // Adjustments bin lookup): the operator types a bin code, picks a result,
-  // and dispBinId carries the chosen bin_id while binSearch is the visible
-  // text. Server-side search avoids the old preload-and-truncate behaviour.
-  const [dispBinId, setDispBinId] = useState('');
-  const [binSearch, setBinSearch] = useState('');
-  const [binResults, setBinResults] = useState([]);
-  const [binOpen, setBinOpen] = useState(false);
-  const [binSearching, setBinSearching] = useState(false);
-  const binRef = useRef(null);
-  // Per-line draft state keyed by item_id: { qty, saving, error }.
+  const [receiving, setReceiving] = useState(null);
+  const [receipts, setReceipts] = useState([]);
   const [lineDrafts, setLineDrafts] = useState({});
+  const [savingLineId, setSavingLineId] = useState(null);
+  const [reloadingReceipt, setReloadingReceipt] = useState(false);
+  const [receiptNeedsRefresh, setReceiptNeedsRefresh] = useState(false);
+  const [receiptNotice, setReceiptNotice] = useState('');
+  const receiptKeys = useRef(new Map());
   // Free-form operator note on the RMA (sales_orders.memo), editable anytime.
   const [memoDraft, setMemoDraft] = useState('');
   const [memoSaving, setMemoSaving] = useState(false);
@@ -65,90 +84,24 @@ export default function RMA() {
     }
   }
 
-  // Close the bin results dropdown when the operator clicks away.
-  useEffect(() => {
-    function handleClick(e) {
-      if (binRef.current && !binRef.current.contains(e.target)) setBinOpen(false);
-    }
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
-
-  // Debounced server-side bin search, scoped to the chosen disposition
-  // warehouse. Skips empty queries and stops once a bin is selected. 200 ms
-  // matches the Adjustments / PO-line typeahead.
-  useEffect(() => {
-    const q = binSearch.trim();
-    if (!dispWarehouseId || q.length < 1 || dispBinId) {
-      setBinResults([]);
-      return;
-    }
-    setBinSearching(true);
-    const handle = setTimeout(async () => {
-      const res = await api.get(
-        `/admin/bins?warehouse_id=${dispWarehouseId}&q=${encodeURIComponent(q)}&per_page=25`,
-      );
-      setBinSearching(false);
-      if (!res?.ok) return;
-      const data = await res.json();
-      setBinResults(data.bins || []);
-    }, 200);
-    return () => clearTimeout(handle);
-  }, [binSearch, dispWarehouseId, dispBinId]);
-
-  function clearBin() {
-    setDispBinId('');
-    setBinSearch('');
-    setBinResults([]);
-    setBinOpen(false);
-  }
-
-  function selectBin(bin) {
-    setDispBinId(String(bin.bin_id));
-    setBinSearch(bin.bin_code);
-    setBinOpen(false);
-  }
-
   async function openRma(rma) {
+    const data = await loadDetail(rma.so_id);
+    if (!data) return;
     setSelected(rma);
-    const res = await api.get(`/admin/sales-orders/${rma.so_id}`);
-    if (!res?.ok) return;
-    const data = await res.json();
-    setDetail(data.sales_order);
-    setLines(data.lines || []);
     setLineDrafts({});
+    setReceiptNeedsRefresh(false);
+    setReceiptNotice('');
     setMemoDraft(data.sales_order?.memo || '');
     setMemoMsg('');
-
-    const whRes = await api.get('/admin/warehouses?per_page=500');
-    let whs = [];
-    if (whRes?.ok) {
-      whs = (await whRes.json()).warehouses || [];
-    }
-    setWarehouses(whs);
-    // Default the disposition to the RMA's own warehouse (the common
-    // sellable-restock case); the operator can switch to a defective bin.
-    const defaultWh = data.sales_order?.warehouse_id || whs[0]?.warehouse_id || '';
-    setDispWarehouseId(defaultWh ? String(defaultWh) : '');
-    // Bin starts unselected: the operator searches and picks it, rather than
-    // silently inheriting whichever bin happened to sort first.
-    clearBin();
-  }
-
-  function onWarehouseChange(e) {
-    // Switching warehouses invalidates any chosen bin -- a bin belongs to one
-    // warehouse, and receive-return rejects a cross-warehouse bin server-side.
-    setDispWarehouseId(e.target.value);
-    clearBin();
   }
 
   function closeDetail() {
+    if (savingLineId != null || reloadingReceipt) return;
     setSelected(null);
     setDetail(null);
     setLines([]);
-    setWarehouses([]);
-    setDispWarehouseId('');
-    clearBin();
+    setReceiving(null);
+    setReceipts([]);
     setLineDrafts({});
     setMemoDraft('');
     setMemoMsg('');
@@ -173,14 +126,15 @@ export default function RMA() {
     }
   }
 
-  async function refreshDetail() {
-    if (!detail) return;
-    const res = await api.get(`/admin/sales-orders/${detail.so_id}`);
-    if (res?.ok) {
-      const data = await res.json();
-      setDetail(data.sales_order);
-      setLines(data.lines || []);
-    }
+  async function loadDetail(soId) {
+    const res = await api.get(`/admin/sales-orders/${soId}`);
+    if (!res?.ok) return null;
+    const data = await res.json();
+    setDetail(data.sales_order);
+    setLines(data.lines || []);
+    setReceiving(data.rma_receiving || null);
+    setReceipts(data.rma_receipts || []);
+    return data;
   }
 
   async function saveMemo() {
@@ -201,42 +155,77 @@ export default function RMA() {
     }
   }
 
-  function updateDraft(itemId, patch) {
-    setLineDrafts((d) => ({ ...d, [itemId]: { ...(d[itemId] || {}), ...patch } }));
+  function updateDraft(lineId, patch) {
+    setLineDrafts((drafts) => ({ ...drafts, [lineId]: { ...drafts[lineId], error: '', ...patch } }));
   }
 
-  async function receiveLine(line) {
-    const draft = lineDrafts[line.item_id] || {};
-    const qty = parseInt(draft.qty, 10);
-    const warehouseId = parseInt(dispWarehouseId, 10);
-    const binId = parseInt(dispBinId, 10);
-    if (isNaN(qty) || qty <= 0) {
-      updateDraft(line.item_id, { error: t('salesOrders.enterQty') });
+  async function reloadReceiptDetail(conflict = false) {
+    setReloadingReceipt(true);
+    try {
+      if (await loadDetail(detail.so_id)) {
+        setReceiptNeedsRefresh(false);
+        setReceiptNotice(conflict ? t('rma.receiptConflict') : '');
+        loadRmas();
+        return;
+      }
+    } catch {
+      // Keep the receipt form disabled until remaining quantities are current.
+    } finally {
+      setReloadingReceipt(false);
+    }
+    setReceiptNotice(t('rma.receiptReloadFailed'));
+  }
+
+  async function receiveLine(event, line, remaining) {
+    event.preventDefault();
+    if (!canReceive || receiptDisabled || remaining <= 0) return;
+    const lineId = line.so_line_id;
+    const draft = lineDrafts[lineId] || {};
+    const receivedQty = Number(draft.qty);
+    const goodQty = Number(draft.goodQty ?? 0);
+    if (!Number.isSafeInteger(receivedQty) || receivedQty <= 0 || receivedQty > remaining
+        || !Number.isSafeInteger(goodQty) || goodQty < 0 || goodQty > receivedQty) {
+      updateDraft(lineId, { error: t('rma.receiptQuantityError') });
       return;
     }
-    if (!warehouseId || !binId) {
-      updateDraft(line.item_id, { error: t('rma.pickDisposition') });
+    const quarantineQty = receivedQty - goodQty;
+    const goodBinId = eligibleBinId(goodBins, draft.goodBin);
+    const quarantineBinId = eligibleBinId(quarantineBins, draft.quarantineBin);
+    const reason = draft.reason?.trim();
+    if ((goodQty > 0 && !goodBinId) || (quarantineQty > 0 && (!quarantineBinId || !reason))) {
+      updateDraft(lineId, { error: t('rma.receiptDispositionError') });
       return;
     }
-    updateDraft(line.item_id, { saving: true, error: '' });
-    const res = await api.post(
-      `/admin/sales-orders/${detail.so_id}/receive-return`,
-      { item_id: line.item_id, quantity: qty, warehouse_id: warehouseId, bin_id: binId },
-    );
-    if (res?.ok) {
-      setLineDrafts((d) => {
-        const next = { ...d };
-        delete next[line.item_id];
-        return next;
+    const payload = {
+      so_line_id: lineId, received_qty: receivedQty, good_qty: goodQty,
+      ...(goodQty > 0 && { good_bin_id: goodBinId }),
+      ...(quarantineQty > 0 && { quarantine_bin_id: quarantineBinId, quarantine_reason: reason }),
+    };
+    const fingerprint = JSON.stringify([detail.so_id, payload]);
+    if (!receiptKeys.current.has(fingerprint)) receiptKeys.current.set(fingerprint, newReceiptKey());
+    setSavingLineId(lineId);
+    setReceiptNotice('');
+    updateDraft(lineId, {});
+    try {
+      const res = await api.post(`/admin/sales-orders/${detail.so_id}/receive-return`, {
+        ...payload, receipt_key: receiptKeys.current.get(fingerprint),
       });
-      await refreshDetail();
-      loadRmas();
-    } else {
-      const data = await res?.json();
-      updateDraft(line.item_id, {
-        saving: false,
-        error: data?.error || 'Failed to receive',
-      });
+      if (res?.ok || res?.status === 409) {
+        receiptKeys.current.delete(fingerprint);
+        setLineDrafts((drafts) => {
+          const next = { ...drafts };
+          delete next[lineId];
+          return next;
+        });
+        setReceiptNeedsRefresh(true);
+        await reloadReceiptDetail(res.status === 409);
+      } else {
+        updateDraft(lineId, { error: t('rma.receiptFailed') });
+      }
+    } catch {
+      updateDraft(lineId, { error: t('rma.receiptFailed') });
+    } finally {
+      setSavingLineId(null);
     }
   }
 
@@ -250,8 +239,12 @@ export default function RMA() {
     },
   ];
 
-  const canReceive =
-    detail && detail.status !== 'RECEIVED' && detail.status !== 'CANCELLED';
+  const receiptClosed = ['RECEIVED', 'CANCELLED'].includes(detail?.status);
+  const canReceive = !receiptClosed && receiving?.can_receive === true;
+  const goodBins = receiving?.good_bins || [];
+  const quarantineBins = receiving?.quarantine_bins || [];
+  const noEligibleBins = receiving && goodBins.length === 0 && quarantineBins.length === 0;
+  const receiptDisabled = savingLineId != null || reloadingReceipt || receiptNeedsRefresh;
 
   return (
     <div>
@@ -296,12 +289,15 @@ export default function RMA() {
                 <button
                   className="btn btn-danger"
                   onClick={() => { setVoidError(''); setConfirmVoid(true); }}
+                  disabled={savingLineId != null || reloadingReceipt}
                   data-testid="rma-void"
                 >
                   {t('rma.deleteRma')}
                 </button>
               ) : <span />}
-              <button className="btn" onClick={closeDetail}>{t('common.close')}</button>
+              <button className="btn" onClick={closeDetail} disabled={savingLineId != null || reloadingReceipt}>
+                {t('common.close')}
+              </button>
             </div>
           }
           size="wide"
@@ -314,7 +310,7 @@ export default function RMA() {
               <span className="detail-label">{t('common.customer')}</span>
               <span>{detail.customer_name || '-'}</span>
               <span className="detail-label">{t('common.warehouse')}</span>
-              <span className="mono">{detail.warehouse_id ?? '-'}</span>
+              <span className="mono">{receiving?.warehouse_id ?? detail.warehouse_id ?? '-'}</span>
             </div>
           </section>
 
@@ -345,78 +341,32 @@ export default function RMA() {
 
           {canReceive && (
             <section className="section">
-              <div className="section-title">{t('rma.disposition')}</div>
-              <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                Where the returned goods land: pick the sellable or
-                defective / open-box warehouse + bin before receiving.
-              </p>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>{t('common.warehouse')}</label>
-                  <select
-                    className="form-select"
-                    value={dispWarehouseId}
-                    onChange={onWarehouseChange}
-                    data-testid="rma-disposition-warehouse"
-                  >
-                    <option value="">{t('rma.selectWarehouse')}</option>
-                    {warehouses.map((w) => (
-                      <option key={w.warehouse_id} value={w.warehouse_id}>
-                        {w.warehouse_code} - {w.warehouse_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group" ref={binRef} style={{ position: 'relative' }}>
-                  <label>
-                    {t('common.bin')}{' '}
-                    {binSearching && (
-                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                        {t('rma.searching')}
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    className="form-input mono"
-                    placeholder={t('rma.binPlaceholder')}
-                    value={binSearch}
-                    data-testid="rma-disposition-bin"
-                    onChange={(e) => { setBinSearch(e.target.value); setDispBinId(''); setBinOpen(true); }}
-                    onFocus={() => setBinOpen(true)}
-                    autoComplete="off"
-                  />
-                  {binOpen && binResults.length > 0 && (
-                    <div style={dropdownStyle}>
-                      {binResults.map((b) => (
-                        <div
-                          key={b.bin_id}
-                          style={dropdownItemStyle}
-                          data-testid={`rma-bin-opt-${b.bin_id}`}
-                          onMouseDown={() => selectBin(b)}
-                        >
-                          <span className="mono">{b.bin_code}</span>{b.bin_type ? ` (${b.bin_type})` : ''}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {binOpen && !binSearching && binSearch.trim().length >= 1 && !dispBinId && binResults.length === 0 && (
-                    <div style={{ ...dropdownStyle, padding: 12, fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {t('rma.noBinsMatch', { query: binSearch.trim() })}
-                    </div>
-                  )}
-                </div>
-              </div>
+              <div className="section-title">{t('rma.receiptChecklist')}</div>
+              <ul style={{ marginTop: 4, paddingLeft: 20 }}>
+                <li>{t('rma.checkedSku')}</li>
+                <li>{t('rma.checkedCondition')}</li>
+                <li>{t('rma.checkedExpiry')}</li>
+              </ul>
+              <p>{t('rma.checklistQuarantine')}</p>
             </section>
           )}
 
           <section className="section" style={{ marginBottom: 0 }}>
             <div className="section-title">{t('rma.returnLines')}</div>
+            {receiptNotice && <p role="alert" className="form-error">{receiptNotice}</p>}
+            {receiptNeedsRefresh && !reloadingReceipt && (
+              <button type="button" className="btn btn-sm" onClick={() => reloadReceiptDetail()}>
+                {t('rma.reloadReceipt')}
+              </button>
+            )}
             {!canReceive && (
               <p style={{
                 fontSize: 12, color: 'var(--text-secondary)',
                 marginBottom: 8, fontStyle: 'italic',
               }}>
-                {t('rma.receivingClosed', { status: detail.status })}
+                {receiptClosed
+                  ? t('rma.receivingClosed', { status: detail.status })
+                  : t(noEligibleBins ? 'rma.noReceiptBins' : 'rma.receivingUnavailable')}
               </p>
             )}
             {lines.length > 0 ? (
@@ -428,20 +378,21 @@ export default function RMA() {
                     <th style={{ textAlign: 'right' }}>{t('rma.toReturn')}</th>
                     <th style={{ textAlign: 'right' }}>{t('purchaseOrders.received')}</th>
                     <th style={{ textAlign: 'right' }}>{t('purchaseOrders.remaining')}</th>
-                    {canReceive && (
-                      <>
-                        <th style={{ width: 90, textAlign: 'right' }}>{t('common.qty')}</th>
-                        <th style={{ width: 110 }}></th>
-                      </>
-                    )}
+                    {canReceive && <th>{t('rma.receiptDetails')}</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((l) => {
                     const remaining =
                       (l.quantity_ordered || 0) - (l.quantity_received || 0);
-                    const draft = lineDrafts[l.item_id] || {};
+                    const lineId = l.so_line_id;
+                    const draft = lineDrafts[lineId] || {};
                     const lineReceivable = canReceive && remaining > 0;
+                    const qty = Number(draft.qty) || 0;
+                    const goodQty = Number(draft.goodQty) || 0;
+                    const quarantineQty = Math.max(0, qty - goodQty);
+                    const missingBins = (goodQty > 0 && goodBins.length === 0)
+                      || (quarantineQty > 0 && quarantineBins.length === 0);
                     return (
                       <tr key={l.so_line_id}>
                         <td className="mono">{l.sku}</td>
@@ -454,49 +405,103 @@ export default function RMA() {
                           fontWeight: remaining > 0 ? 600 : 400,
                         }}>{remaining}</td>
                         {canReceive && (
-                          <>
-                            <td style={{ textAlign: 'right' }}>
-                              <input
-                                type="number" min={1} max={remaining}
-                                className="form-input mono"
-                                style={{ width: 76, textAlign: 'right', padding: '4px 8px' }}
-                                value={draft.qty ?? ''}
-                                disabled={!lineReceivable || draft.saving}
-                                placeholder={lineReceivable ? '0' : ''}
-                                data-testid={`rma-qty-${l.sku}`}
-                                onChange={(e) => updateDraft(l.item_id, { qty: e.target.value })}
-                              />
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <button
-                                className="btn btn-sm btn-primary"
-                                disabled={!lineReceivable || draft.saving}
-                                data-testid={`rma-receive-${l.sku}`}
-                                onClick={() => receiveLine(l)}
-                              >
-                                {t(draft.saving ? 'receiving.receiving' : 'receiving.receive')}
-                              </button>
-                            </td>
-                          </>
+                          <td>
+                            {lineReceivable && (
+                              <form onSubmit={(event) => receiveLine(event, l, remaining)}>
+                                <fieldset disabled={receiptDisabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'end' }}>
+                                    <label style={{ width: 100 }}>
+                                      {t('rma.receiptQuantity')}
+                                      <input type="number" min={1} max={remaining} step={1} required
+                                        className="form-input mono" value={draft.qty ?? ''}
+                                        onChange={(e) => updateDraft(lineId, { qty: e.target.value })} />
+                                    </label>
+                                    <label style={{ width: 90 }}>
+                                      {t('rma.goodQuantity')}
+                                      <input type="number" min={0} max={qty} step={1} required
+                                        className="form-input mono" value={draft.goodQty ?? '0'}
+                                        onChange={(e) => updateDraft(lineId, { goodQty: e.target.value })} />
+                                    </label>
+                                    <span style={{ paddingBottom: 6 }}>
+                                      {t('rma.quarantineQuantity', { qty: quarantineQty })}
+                                    </span>
+                                    <button type="submit" className="btn btn-sm btn-primary" disabled={missingBins}>
+                                      {t(savingLineId === lineId ? 'receiving.receiving' : 'receiving.receive')}
+                                    </button>
+                                  </div>
+                                  {(goodQty > 0 || quarantineQty > 0) && (
+                                    <div className="form-row" style={{ marginTop: 8 }}>
+                                      {goodQty > 0 && (
+                                        <ReceiptBin label={t('rma.goodBin')} bins={goodBins} selectedId={draft.goodBin}
+                                          onChange={(id) => updateDraft(lineId, { goodBin: id })}
+                                          empty={t(goodBins.length === 0 ? 'rma.noGoodBins' : 'rma.selectReceiptBin')} />
+                                      )}
+                                      {quarantineQty > 0 && (
+                                        <>
+                                          <ReceiptBin label={t('rma.quarantineBin')} bins={quarantineBins} selectedId={draft.quarantineBin}
+                                            onChange={(id) => updateDraft(lineId, { quarantineBin: id })}
+                                            empty={t(quarantineBins.length === 0 ? 'rma.noQuarantineBins' : 'rma.selectReceiptBin')} />
+                                          <label>
+                                            {t('rma.quarantineReason')}
+                                            <input className="form-input" value={draft.reason ?? ''} required
+                                              onChange={(e) => updateDraft(lineId, { reason: e.target.value })} />
+                                          </label>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </fieldset>
+                                {draft.error && <div className="form-error" role="alert">{draft.error}</div>}
+                              </form>
+                            )}
+                          </td>
                         )}
                       </tr>
                     );
                   })}
-                  {Object.entries(lineDrafts).filter(([, d]) => d.error).map(([itemId, d]) => (
-                    <tr key={`err-${itemId}`}>
-                      <td colSpan={canReceive ? 7 : 5}>
-                        <div className="form-error" style={{ fontSize: 12, padding: '4px 0' }}>
-                          {d.error}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
                 </tbody>
               </table>
             ) : (
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{t('rma.noReturnLines')}</p>
             )}
           </section>
+          {receipts.length > 0 && (
+            <section className="section">
+              <div className="section-title">{t('rma.receiptHistory')}</div>
+              <table className="lines-table">
+                <thead>
+                  <tr>
+                    <th>{t('common.sku')}</th>
+                    <th>{t('common.qty')}</th>
+                    <th>{t('rma.disposition')}</th>
+                    <th>{t('common.bin')}</th>
+                    <th>{t('backorders.reason')}</th>
+                    <th>{t('rma.receivedBy')}</th>
+                    <th>{t('rma.receivedAt')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receipts.map((receipt) => {
+                    const line = lines.find((entry) => entry.so_line_id === receipt.so_line_id);
+                    const receivedAt = receipt.received_at && new Date(receipt.received_at);
+                    const disposition = ['good', 'quarantine'].includes(receipt.disposition)
+                      ? receipt.disposition : 'unknown';
+                    return (
+                      <tr key={receipt.receipt_id}>
+                        <td className="mono">{line?.sku ?? receipt.so_line_id ?? '-'}</td>
+                        <td>{receipt.quantity ?? '-'}</td>
+                        <td>{t(`rma.disposition.${disposition}`)}</td>
+                        <td className="mono">{receipt.bin_code ?? '-'}</td>
+                        <td>{receipt.reason || '-'}</td>
+                        <td>{receipt.received_by ?? '-'}</td>
+                        <td>{receivedAt && Number.isFinite(receivedAt.getTime()) ? receivedAt.toLocaleString() : '-'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+          )}
         </Modal>
       )}
 
@@ -533,24 +538,3 @@ export default function RMA() {
     </div>
   );
 }
-
-const dropdownStyle = {
-  position: 'absolute',
-  top: '100%',
-  left: 0,
-  right: 0,
-  maxHeight: 200,
-  overflowY: 'auto',
-  background: '#fff',
-  border: '1px solid #ddd',
-  borderRadius: 8,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-  zIndex: 100,
-};
-
-const dropdownItemStyle = {
-  padding: '8px 12px',
-  cursor: 'pointer',
-  borderBottom: '1px solid #f0f0f0',
-  fontSize: 13,
-};

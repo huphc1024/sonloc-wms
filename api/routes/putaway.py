@@ -360,7 +360,7 @@ def confirm_putaway(validated):
         return jsonify({"error": "Source bin not found"}), 404
 
     to_bin = g.db.execute(
-        text("SELECT bin_id, bin_code FROM bins WHERE bin_id = :bin_id"),
+        text("SELECT bin_id, bin_code, warehouse_id FROM bins WHERE bin_id = :bin_id FOR SHARE"),
         {"bin_id": to_bin_id},
     ).fetchone()
     if not to_bin:
@@ -375,6 +375,8 @@ def confirm_putaway(validated):
 
     if from_bin.bin_type == BIN_QUARANTINE:
         return jsonify({"error": "Use quarantine release to move stock out of this bin"}), 400
+    if to_bin.warehouse_id != warehouse_id:
+        return jsonify({"error": "Putaway destination must be in the source warehouse"}), 400
 
     # 1 & 2. Move inventory (decrement source, upsert destination)
     try:
