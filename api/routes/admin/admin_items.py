@@ -16,7 +16,7 @@ from middleware.db import with_db
 from routes.admin import admin_bp
 from datetime import timezone
 
-from constants import ACTION_ADJUST, ADJ_APPROVED, BIN_PICKABLE, BIN_QUARANTINE, OVERRIDE_QUARANTINE_RELEASE
+from constants import ACTION_ADJUST, ADJ_APPROVED, BIN_PICKABLE, BIN_QUARANTINE, BIN_STAGING, OVERRIDE_QUARANTINE_RELEASE
 from schemas.csv_import import (
     BinImportRow,
     InventoryAdjustmentImportRow,
@@ -468,7 +468,7 @@ def list_inventory():
             {"inventory_id": r.inventory_id, "item_id": r.item_id, "sku": r.sku, "item_name": r.item_name,
              "bin_id": r.bin_id, "bin_code": r.bin_code, "zone_name": r.zone_name,
              "quantity_on_hand": r.quantity_on_hand, "quantity_allocated": r.quantity_allocated,
-             "quantity_available": 0 if r.bin_type == BIN_QUARANTINE else r.quantity_available,
+             "quantity_available": 0 if r.bin_type in (BIN_STAGING, BIN_QUARANTINE) else r.quantity_available,
              "warehouse_id": r.warehouse_id, "bin_type": r.bin_type,
              "quarantine_release_quantity": (
                  max(0, r.quantity_available) if can_release_quarantine

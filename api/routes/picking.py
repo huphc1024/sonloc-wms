@@ -11,6 +11,7 @@ from constants import (
     TASK_PICKED, TASK_SHORT,
 )
 from middleware.auth_middleware import require_auth, check_warehouse_access
+from services.transfer_order_service import OverPickAttempt
 from middleware.db import with_db
 from schemas.pick_walks import (
     CancelBatchRequest,
@@ -265,6 +266,9 @@ def confirm(validated):
             username=g.current_user["username"],
         )
         return jsonify({"message": "Pick confirmed", **result})
+    except OverPickAttempt as e:
+        g.db.rollback()
+        return jsonify({"error": str(e)}), 409
     except BarcodeError as e:
         g.db.rollback()
         return jsonify({"error": str(e)}), 400
@@ -295,6 +299,9 @@ def short(validated):
             username=g.current_user["username"],
         )
         return jsonify({"message": "Short pick recorded", **result})
+    except OverPickAttempt as e:
+        g.db.rollback()
+        return jsonify({"error": str(e)}), 409
     except ValueError as e:
         g.db.rollback()
         return jsonify({"error": str(e)}), 400

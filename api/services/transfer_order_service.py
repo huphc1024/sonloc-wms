@@ -299,7 +299,8 @@ def submit_picks(db, to_id: int, username: str) -> dict:
     auto-submits when a TO pick batch finishes (batch
     completion used to leave the TO stranded at PARTIALLY_PICKED).
     Does NOT commit - the caller owns the transaction. Inventory does
-    not move at submit time; that happens at approval.
+    not move at submit time. Legacy approval moves stock immediately.
+    New transfers wait for explicit dispatch and destination receipts.
 
     Returns a result dict the caller maps to its own surface:
       {"ok": False, "reason": "not_found"}
@@ -334,17 +335,24 @@ def submit_picks(db, to_id: int, username: str) -> dict:
             "current_status": header.status,
         }
 
-    # Lines with new picks since the last submit: picked_qty exceeds
-    # what has already been APPROVED on this line. Snapshots the delta
-    # so the approval row is independent of subsequent picks.
+    # Header lock serializes submissions with approval/rejection. Exclude
+    # quantities already under review when another batch finishes first.
     lines = db.execute(
         text(
             """
-            SELECT to_line_id, item_id, picked_qty, approved_qty,
-                   committed_qty, status
-              FROM transfer_order_lines
-             WHERE to_id = :tid AND picked_qty > approved_qty
-             ORDER BY line_number
+            WITH pending AS (
+                SELECT s.to_line_id, sum(s.picked_in_snapshot) AS qty
+                  FROM transfer_order_approvals a
+                  CROSS JOIN LATERAL jsonb_to_recordset(a.lines_snapshot->'lines')
+                      AS s(to_line_id int, picked_in_snapshot int)
+                 WHERE a.to_id = :tid AND a.status = 'PENDING'
+                 GROUP BY s.to_line_id
+            )
+            SELECT l.to_line_id, l.item_id, l.picked_qty - l.approved_qty - coalesce(p.qty, 0) AS delta
+              FROM transfer_order_lines l LEFT JOIN pending p USING (to_line_id)
+             WHERE l.to_id = :tid AND l.status <> 'SHORT_CLOSED'
+               AND l.picked_qty > l.approved_qty + coalesce(p.qty, 0)
+             ORDER BY l.line_number
             """
         ),
         {"tid": to_id},
@@ -356,7 +364,7 @@ def submit_picks(db, to_id: int, username: str) -> dict:
         {
             "to_line_id": line.to_line_id,
             "item_id": line.item_id,
-            "picked_in_snapshot": line.picked_qty - line.approved_qty,
+            "picked_in_snapshot": line.delta,
         }
         for line in lines
     ]

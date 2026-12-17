@@ -1427,7 +1427,7 @@ def record_admin_pick(db, *, so_id: int, picks, username: str) -> dict:
     bin_rows = db.execute(
         text(
             "SELECT bin_id, warehouse_id FROM bins WHERE bin_id = ANY(:ids) "
-            "AND bin_type <> 'Quarantine' ORDER BY bin_id FOR SHARE"
+            "AND bin_type IN ('Pickable', 'PickableStaging') ORDER BY bin_id FOR SHARE"
         ),
         {"ids": bin_ids},
     ).fetchall()

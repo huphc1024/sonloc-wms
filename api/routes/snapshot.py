@@ -338,7 +338,8 @@ def _run_keyset_query(
                    inv.bin_id,
                    inv.quantity_on_hand,
                    COALESCE(inv.quantity_allocated, 0) AS quantity_allocated,
-                   (inv.quantity_on_hand - COALESCE(inv.quantity_allocated, 0)) AS quantity_available,
+                   CASE WHEN b.bin_type IN ('Staging', 'Quarantine') THEN 0
+                        ELSE inv.quantity_on_hand - COALESCE(inv.quantity_allocated, 0) END AS quantity_available,
                    inv.lot_number
               FROM inventory inv
               JOIN items i ON i.item_id = inv.item_id

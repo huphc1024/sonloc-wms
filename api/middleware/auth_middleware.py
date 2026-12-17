@@ -192,7 +192,7 @@ def require_auth(f):
                 candidates.append(("query", query_wid_raw))
             if request.is_json:
                 body = request.get_json(silent=True)
-                if body and body.get("warehouse_id") is not None:
+                if isinstance(body, dict) and body.get("warehouse_id") is not None:
                     candidates.append(("body", body["warehouse_id"]))
 
             req_wid_int: int | None = None

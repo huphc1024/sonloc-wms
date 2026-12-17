@@ -351,7 +351,7 @@ def get_item(barcode):
                 "zone_name": r.zone_name,
                 "quantity_on_hand": r.quantity_on_hand,
                 "quantity_allocated": r.quantity_allocated,
-                "quantity_available": r.quantity_available,
+                "quantity_available": 0 if r.bin_type in ("Staging", "Quarantine") else r.quantity_available,
                 "lot_number": r.lot_number,
             }
             for r in location_rows

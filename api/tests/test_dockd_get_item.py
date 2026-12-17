@@ -102,7 +102,7 @@ def _set_inv(item_id, bin_id, qty_on_hand, qty_allocated=0, warehouse_id=1):
         "INSERT INTO inventory "
         "  (item_id, bin_id, warehouse_id, quantity_on_hand, quantity_allocated) "
         "VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT (item_id, bin_id, lot_number) DO UPDATE "
+        "ON CONFLICT (item_id, bin_id, COALESCE(lot_number, ''), COALESCE(pallet_id, 0)) DO UPDATE "
         "SET quantity_on_hand = EXCLUDED.quantity_on_hand, "
         "    quantity_allocated = EXCLUDED.quantity_allocated",
         (item_id, bin_id, warehouse_id, qty_on_hand, qty_allocated),
@@ -253,6 +253,7 @@ class TestResponseShape:
 
     def test_locations_include_inventory(self, client, dockd_token):
         item_id, sku = _insert_item()
+        _set_inv(item_id, bin_id=1, qty_on_hand=2)  # Staging
         _set_inv(item_id, bin_id=3, qty_on_hand=10, qty_allocated=3)
         _set_inv(item_id, bin_id=4, qty_on_hand=5)
         resp = client.get(
@@ -261,6 +262,7 @@ class TestResponseShape:
         )
         body = resp.get_json()
         locs = {l["bin_id"]: l for l in body["locations"]}
+        assert locs[1]["quantity_available"] == 0
         assert 3 in locs
         assert 4 in locs
         assert locs[3]["quantity_on_hand"] == 10

@@ -68,7 +68,7 @@ def _seed_item(sku):
 
 
 def _set_inventory(item_id, warehouse_id, on_hand, allocated=0,
-                   bin_id=1, lot_number=None):
+                   bin_id=3, lot_number=None):
     """Inventory uses (item_id, bin_id, lot_number) as its unique
     constraint, so the test creates one row at the seed bin_id and
     bumps it on conflict."""

@@ -153,6 +153,7 @@ const PAGE_GROUPS = [
     pages: [
       { key: 'so-full-edit', labelKey: 'users.overrideSoFullEdit' },
       { key: 'quarantine-release', labelKey: 'users.overrideQuarantineRelease' },
+      { key: 'transfer-receipt-resolve', labelKey: 'transferOrders.receiptExceptions' },
       { key: 'warehouse-map-edit', labelKey: 'users.overrideMapEdit' },
     ],
   },

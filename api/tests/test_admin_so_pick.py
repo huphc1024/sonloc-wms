@@ -91,7 +91,7 @@ def _set_inv(item_id, bin_id, qty_on_hand, qty_allocated=0, warehouse_id=1):
         "INSERT INTO inventory "
         "(item_id, bin_id, warehouse_id, quantity_on_hand, quantity_allocated) "
         "VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT (item_id, bin_id, lot_number) DO UPDATE "
+        "ON CONFLICT (item_id, bin_id, COALESCE(lot_number, ''), COALESCE(pallet_id, 0)) DO UPDATE "
         "SET quantity_on_hand = EXCLUDED.quantity_on_hand, "
         "    quantity_allocated = EXCLUDED.quantity_allocated",
         (item_id, bin_id, warehouse_id, qty_on_hand, qty_allocated),
@@ -627,6 +627,7 @@ class TestAdminPickAvailableBins:
         # Bin 3: fully allocated (on_hand 2, allocated 2 -> 0
         # available). Bin 4: has stock. Only bin 4 surfaces.
         item_id = _insert_item()
+        _set_inv(item_id, bin_id=1, qty_on_hand=20)  # Staging, awaiting putaway
         _set_inv(item_id, bin_id=3, qty_on_hand=2, qty_allocated=2)
         _set_inv(item_id, bin_id=4, qty_on_hand=5)
         so_id, _ = _insert_so()
@@ -638,6 +639,7 @@ class TestAdminPickAvailableBins:
         )
         body = resp.get_json()
         bin_ids = [b["bin_id"] for b in body["bins"]]
+        assert 1 not in bin_ids
         assert 3 not in bin_ids
         assert 4 in bin_ids
 

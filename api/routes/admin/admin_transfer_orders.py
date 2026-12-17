@@ -28,15 +28,18 @@ from constants import (
     ACTION_TO_CLOSED,
     ACTION_TO_CREATED,
     ACTION_TO_DELETED,
+    ACTION_TO_DISPATCHED,
+    OVERRIDE_TRANSFER_RECEIPT_RESOLVE,
     ACTION_TO_LINE_SHORT_CLOSED,
     ACTION_TO_REJECTED,
     ACTION_TO_SUBMITTED,
 )
-from middleware.auth_middleware import check_warehouse_access, require_admin_or_page_permission, require_auth
+from middleware.auth_middleware import check_warehouse_access, has_override, require_admin_or_page_permission, require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
 from schemas.csv_import import TransferOrderImportRow
 from services.audit_service import write_audit_log
+from services import transfer_receipts as receipts
 from services.events_service import emit_event, resolve_source_external_id
 from services.transfer_order_service import (
     TO_APPROVAL_APPROVED,
@@ -139,6 +142,20 @@ def _serialise_to_approval(row) -> dict:
 
 _ADMIN_HEADER_QUERY = """
     SELECT t.to_id, t.to_number, t.source_warehouse_id, t.destination_warehouse_id,
+           t.receipt_mode, t.dispatched_at,
+           CASE
+             WHEN t.status = 'CLOSED' THEN 'closed'
+             WHEN t.status <> 'APPROVED' THEN NULL
+             WHEN t.receipt_mode = 'legacy' THEN 'awaiting_receipt'
+             WHEN t.dispatched_at IS NULL THEN 'awaiting_dispatch'
+             WHEN EXISTS (SELECT 1 FROM transfer_receipts r
+                           JOIN transfer_receipt_exceptions e USING (receipt_id)
+                          WHERE r.to_id = t.to_id AND e.resolution IS NULL)
+               THEN 'pending_exception'
+             WHEN EXISTS (SELECT 1 FROM transfer_receipts r WHERE r.to_id = t.to_id)
+               THEN 'partially_received'
+             ELSE 'awaiting_receipt'
+           END AS receipt_phase,
            t.status, t.created_by, t.notes, t.external_id, t.created_at, t.updated_at,
            src.warehouse_code AS source_warehouse_code,
            dest.warehouse_code AS destination_warehouse_code
@@ -151,6 +168,8 @@ _ADMIN_HEADER_QUERY = """
 def _serialise_admin_header(row) -> dict:
     return {
         **_serialise_to_header(row),
+        "receipt_mode": row.receipt_mode,
+        "receipt_phase": row.receipt_phase,
         "source_warehouse_code": row.source_warehouse_code,
         "destination_warehouse_code": row.destination_warehouse_code,
     }
@@ -169,6 +188,9 @@ def list_transfer_orders():
     destination_warehouse = request.args.get("destination_warehouse_id", type=int)
 
     where_clauses, params = [], {}
+    if g.current_user["role"] != "ADMIN":
+        where_clauses.append("(t.source_warehouse_id = ANY(:scope) OR t.destination_warehouse_id = ANY(:scope))")
+        params["scope"] = g.current_user["warehouse_ids"]
     if status_filter:
         where_clauses.append("t.status = :status")
         params["status"] = status_filter
@@ -215,11 +237,15 @@ def list_transfer_orders():
 @with_db
 def get_transfer_order(to_id):
     header = g.db.execute(
-        text(f"{_ADMIN_HEADER_QUERY} WHERE t.to_id = :tid"),
+        text(f"{_ADMIN_HEADER_QUERY} WHERE t.to_id = :tid FOR SHARE OF t"),
         {"tid": to_id},
     ).fetchone()
     if not header:
         return jsonify({"error": "Transfer order not found"}), 404
+    source, _ = check_warehouse_access(header.source_warehouse_id)
+    destination, denied = check_warehouse_access(header.destination_warehouse_id)
+    if not source and not destination:
+        return denied
 
     lines = g.db.execute(
         text(
@@ -251,13 +277,27 @@ def get_transfer_order(to_id):
         {"tid": to_id},
     ).fetchall()
 
-    can_receive, _ = check_warehouse_access(header.destination_warehouse_id)
+    totals, exceptions = receipts.progress(g.db, header, lines)
+    can_resolve = destination and has_override(OVERRIDE_TRANSFER_RECEIPT_RESOLVE)
+    can_receive = destination and header.status == TO_STATUS_APPROVED
+    if header.receipt_mode == "partial":
+        can_receive = (can_receive and header.dispatched_at is not None
+                       and any(t["remaining_qty"] > 0 for t in totals.values())
+                       and not any(e.kind == "short" and not e.resolution for e in exceptions))
     return jsonify({
         "transfer_order": {
             **_serialise_admin_header(header),
-            "can_receive": can_receive and header.status == TO_STATUS_APPROVED,
+            "can_receive": can_receive,
+            "can_dispatch": source and header.receipt_phase == "awaiting_dispatch",
+            "can_resolve_exceptions": can_resolve,
         },
-        "lines": [_serialise_to_line(r) for r in lines],
+        "lines": [{**_serialise_to_line(r), **totals[r.to_line_id]} for r in lines],
+        "receipt_exceptions": [
+            {"exception_id": e.exception_id, "to_line_id": e.to_line_id, "kind": e.kind,
+             "quantity": e.quantity, "status": "resolved" if e.resolution else "pending",
+             "can_resolve": can_resolve and not e.resolution and e.received_by != g.current_user["user_id"]}
+            for e in exceptions
+        ],
         "approvals": [_serialise_to_approval(r) for r in approvals],
     })
 
@@ -267,7 +307,19 @@ def get_transfer_order(to_id):
 # ----------------------------------------------------------------------
 
 
-def _release_reservations(db, to_id: int, source_warehouse_id: int) -> None:
+def _lock_order(to_id, *, destination=False):
+    header = g.db.execute(text("""
+        SELECT to_id, to_number, status, source_warehouse_id, destination_warehouse_id,
+               receipt_mode, dispatched_at FROM transfer_orders WHERE to_id = :tid FOR UPDATE
+    """), {"tid": to_id}).first()
+    if not header:
+        return None, (jsonify({"error": "Transfer order not found"}), 404)
+    warehouse = header.destination_warehouse_id if destination else header.source_warehouse_id
+    _, denied = check_warehouse_access(warehouse)
+    return header, denied
+
+
+def _release_reservations(db, header) -> None:
     """For every line on the TO with committed_qty > approved_qty,
     decrement inventory.quantity_allocated at the source warehouse so
     the reservation does not survive the cancellation. Inventory is
@@ -279,22 +331,22 @@ def _release_reservations(db, to_id: int, source_warehouse_id: int) -> None:
             """
             SELECT to_line_id, item_id, committed_qty - approved_qty AS to_release
               FROM transfer_order_lines
-             WHERE to_id = :tid AND committed_qty > approved_qty
+             WHERE to_id = :tid AND committed_qty > approved_qty AND status <> 'SHORT_CLOSED'
              ORDER BY item_id ASC
             """
         ),
-        {"tid": to_id},
+        {"tid": header.to_id},
     ).fetchall()
     for row in lines:
         if row.to_release <= 0:
             continue
         _release_inventory_allocation(
-            db, row.item_id, source_warehouse_id, row.to_release,
+            db, row.item_id, header, row.to_release,
         )
 
 
 def _release_inventory_allocation(
-    db, item_id: int, warehouse_id: int, delta: int,
+    db, item_id: int, header, delta: int,
 ) -> None:
     """Decrement quantity_allocated across (item, warehouse) inventory
     rows until ``delta`` units are released. Walks inventory_id ASC
@@ -310,13 +362,13 @@ def _release_inventory_allocation(
               FROM inventory inv
               JOIN bins b ON b.bin_id = inv.bin_id
              WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
-               AND b.bin_type <> 'Quarantine'
+               AND (b.bin_type IN ('Pickable','PickableStaging') OR (:legacy AND b.bin_type <> 'Quarantine'))
                AND inv.quantity_allocated > 0
              ORDER BY inv.inventory_id ASC
              FOR UPDATE OF inv
             """
         ),
-        {"iid": item_id, "wid": warehouse_id},
+        {"iid": item_id, "wid": header.source_warehouse_id, "legacy": header.receipt_mode == "legacy"},
     ).fetchall()
     remaining = delta
     for ir in inv_rows:
@@ -341,15 +393,9 @@ def _release_inventory_allocation(
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def cancel_transfer_order(to_id):
-    header = g.db.execute(
-        text(
-            "SELECT to_id, to_number, status, source_warehouse_id "
-            "  FROM transfer_orders WHERE to_id = :tid FOR UPDATE"
-        ),
-        {"tid": to_id},
-    ).fetchone()
-    if not header:
-        return jsonify({"error": "Transfer order not found"}), 404
+    header, error = _lock_order(to_id)
+    if error:
+        return error
 
     try:
         validate_header_transition(header.status, TO_STATUS_CANCELLED)
@@ -376,7 +422,7 @@ def cancel_transfer_order(to_id):
             "non_pending_approvals": non_pending_approvals,
         }), 409
 
-    _release_reservations(g.db, to_id, header.source_warehouse_id)
+    _release_reservations(g.db, header)
 
     g.db.execute(
         text(
@@ -407,15 +453,9 @@ def cancel_transfer_order(to_id):
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def delete_transfer_order(to_id):
-    header = g.db.execute(
-        text(
-            "SELECT to_id, to_number, status, source_warehouse_id "
-            "  FROM transfer_orders WHERE to_id = :tid FOR UPDATE"
-        ),
-        {"tid": to_id},
-    ).fetchone()
-    if not header:
-        return jsonify({"error": "Transfer order not found"}), 404
+    header, error = _lock_order(to_id)
+    if error:
+        return error
 
     # Hard delete only allowed pre-approval and pre-pick. Once any line
     # has picked_qty > 0 OR any approval row exists, the audit trail
@@ -445,7 +485,7 @@ def delete_transfer_order(to_id):
             ),
         }), 409
 
-    _release_reservations(g.db, to_id, header.source_warehouse_id)
+    _release_reservations(g.db, header)
 
     write_audit_log(
         g.db,
@@ -480,6 +520,11 @@ def delete_transfer_order(to_id):
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def short_close_to_line(to_id, line_id):
+    header, error = _lock_order(to_id)
+    if error:
+        return error
+    if header.status in (TO_STATUS_CANCELLED, TO_STATUS_CLOSED, TO_STATUS_APPROVED):
+        return jsonify({"error": "invalid_status_for_short_close"}), 409
     line = g.db.execute(
         text(
             """
@@ -497,6 +542,8 @@ def short_close_to_line(to_id, line_id):
     ).fetchone()
     if not line:
         return jsonify({"error": "Transfer order line not found"}), 404
+    if header.receipt_mode == "partial" and line.picked_qty > line.approved_qty:
+        return jsonify({"error": "unapproved_picks"}), 409
 
     try:
         validate_line_transition(line.status, TO_LINE_SHORT_CLOSED)
@@ -514,7 +561,7 @@ def short_close_to_line(to_id, line_id):
     remaining = line.committed_qty - line.approved_qty
     if remaining > 0:
         _release_inventory_allocation(
-            g.db, line.item_id, line.source_warehouse_id, remaining,
+            g.db, line.item_id, header, remaining,
         )
 
     g.db.execute(
@@ -526,6 +573,11 @@ def short_close_to_line(to_id, line_id):
         {"st": TO_LINE_SHORT_CLOSED, "lid": line_id},
     )
 
+    if (header.receipt_mode == "partial" and evaluate_to_closure(g.db, to_id)
+            and g.db.execute(text("SELECT 1 FROM transfer_order_lines WHERE to_id=:tid AND approved_qty>0 LIMIT 1"),
+                             {"tid": to_id}).scalar()):
+        g.db.execute(text("UPDATE transfer_orders SET status='APPROVED', updated_at=now() WHERE to_id=:tid"),
+                     {"tid": to_id})
     write_audit_log(
         g.db,
         action_type=ACTION_TO_LINE_SHORT_CLOSED,
@@ -608,6 +660,11 @@ def import_transfer_order():
             "field": "destination_warehouse_code",
             "value": body.destination_warehouse_code,
         }), 404
+    allowed, denied = check_warehouse_access(src_id)
+    if not allowed:
+        return denied
+    if src_id == dst_id:
+        return jsonify({"error": "source_and_destination_must_differ"}), 422
 
     # Per-row Pydantic + SKU resolution. Aggregate row errors so the
     # operator sees every bad row at once rather than fixing one at a
@@ -672,7 +729,7 @@ def import_transfer_order():
                   FROM inventory inv
                   JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
-                   AND b.bin_type <> 'Quarantine'
+                   AND b.bin_type IN ('Pickable', 'PickableStaging')
                  ORDER BY inv.inventory_id ASC
                  FOR UPDATE OF inv
                 """
@@ -719,6 +776,7 @@ def import_transfer_order():
     to_id = None
     for attempt in range(2):
         to_number = generate_to_number()
+        savepoint = g.db.begin_nested()
         try:
             result = g.db.execute(
                 text(
@@ -740,11 +798,12 @@ def import_transfer_order():
                 },
             )
             row = result.fetchone()
+            savepoint.commit()
             to_id = row.to_id
             to_number = row.to_number
             break
         except IntegrityError as exc:
-            g.db.rollback()
+            savepoint.rollback()
             if isinstance(exc.orig, UniqueViolation) and attempt == 0:
                 continue
             raise
@@ -823,15 +882,9 @@ def start_to_picking(to_id):
     the same order. The XOR CHECK from mig 049 enforces so_id NULL +
     to_id NOT NULL on every inserted row.
     """
-    header = g.db.execute(
-        text(
-            "SELECT to_id, to_number, status, source_warehouse_id "
-            "  FROM transfer_orders WHERE to_id = :tid FOR UPDATE"
-        ),
-        {"tid": to_id},
-    ).fetchone()
-    if not header:
-        return jsonify({"error": "Transfer order not found"}), 404
+    header, error = _lock_order(to_id)
+    if error:
+        return error
     if header.status not in (TO_STATUS_OPEN, TO_STATUS_PARTIALLY_PICKED):
         return jsonify({
             "error": "invalid_status_for_start_picking",
@@ -895,12 +948,12 @@ def start_to_picking(to_id):
                   FROM inventory inv
                   JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
-                   AND b.bin_type <> 'Quarantine'
+                   AND (b.bin_type IN ('Pickable','PickableStaging') OR (:legacy AND b.bin_type <> 'Quarantine'))
                    AND inv.quantity_on_hand > 0
                  ORDER BY inv.inventory_id ASC
                 """
             ),
-            {"iid": line.item_id, "wid": header.source_warehouse_id},
+            {"iid": line.item_id, "wid": header.source_warehouse_id, "legacy": header.receipt_mode == "legacy"},
         ).fetchall()
         for ir in inv_rows:
             if remaining <= 0:
@@ -977,6 +1030,9 @@ def picker_get_transfer_order(to_id):
     if not header:
         return jsonify({"error": "Transfer order not found"}), 404
 
+    allowed, denied = check_warehouse_access(header.source_warehouse_id)
+    if not allowed:
+        return denied
     lines = g.db.execute(
         text(
             """
@@ -1013,6 +1069,9 @@ def submit_transfer_order_picks(to_id):
     per TO are normal: each batch is approved or rejected
     independently. Inventory does not move at submit time.
     """
+    _, error = _lock_order(to_id)
+    if error:
+        return error
     result = submit_picks(g.db, to_id, g.current_user["username"])
     if not result["ok"]:
         reason = result["reason"]
@@ -1056,8 +1115,8 @@ def _self_approval_blocked(db) -> bool:
 
 
 def _decrement_source_inventory(
-    db, item_id: int, warehouse_id: int, qty: int,
-) -> None:
+    db, item_id: int, warehouse_id: int, qty: int, *, legacy=True,
+) -> list:
     """Decrement quantity_allocated AND quantity_on_hand at source by
     qty, distributing across bins in inventory_id ASC up to each row's
     own quantity_allocated. Mirrors the import + cancel lock ordering
@@ -1065,26 +1124,29 @@ def _decrement_source_inventory(
     inv_rows = db.execute(
         text(
             """
-            SELECT inv.inventory_id, inv.quantity_on_hand,
+            SELECT inv.inventory_id, inv.bin_id, inv.quantity_on_hand,
                    inv.quantity_allocated
               FROM inventory inv
               JOIN bins b ON b.bin_id = inv.bin_id
              WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
-               AND b.bin_type <> 'Quarantine'
+               AND (b.bin_type IN ('Pickable','PickableStaging') OR (:legacy AND b.bin_type <> 'Quarantine'))
                AND inv.quantity_allocated > 0
              ORDER BY inv.inventory_id ASC
              FOR UPDATE OF inv
             """
         ),
-        {"iid": item_id, "wid": warehouse_id},
+        {"iid": item_id, "wid": warehouse_id, "legacy": legacy},
     ).fetchall()
+    movements = []
     remaining = qty
     for ir in inv_rows:
         if remaining <= 0:
             break
         give = min(remaining, ir.quantity_allocated, ir.quantity_on_hand)
-        if give == 0:
+        if give <= 0:
             continue
+        movements.append({"bin_id": ir.bin_id, "inventory_id": ir.inventory_id,
+                          "before": ir.quantity_on_hand, "after": ir.quantity_on_hand - give})
         db.execute(
             text(
                 """
@@ -1106,6 +1168,7 @@ def _decrement_source_inventory(
             f"source inventory under-funded: still {remaining} units to "
             f"deduct for item_id={item_id} at warehouse_id={warehouse_id}"
         )
+    return movements
 
 
 def _credit_destination_inventory(
@@ -1175,6 +1238,9 @@ def _credit_destination_inventory(
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def approve_transfer_order_approval(to_id, approval_id):
+    header, error = _lock_order(to_id)
+    if error:
+        return error
     approval = g.db.execute(
         text(
             """
@@ -1207,16 +1273,8 @@ def approve_transfer_order_approval(to_id, approval_id):
             ),
         }), 403
 
-    header = g.db.execute(
-        text(
-            "SELECT to_id, to_number, status, source_warehouse_id, "
-            "       destination_warehouse_id, external_id "
-            "  FROM transfer_orders WHERE to_id = :tid FOR UPDATE"
-        ),
-        {"tid": to_id},
-    ).fetchone()
-    if not header:
-        return jsonify({"error": "Transfer order not found"}), 404
+    if header.status in (TO_STATUS_CANCELLED, TO_STATUS_CLOSED, TO_STATUS_APPROVED):
+        return jsonify({"error": "invalid_approval_status"}), 409
 
     snapshot_lines = (approval.lines_snapshot or {}).get("lines", []) or []
     if not snapshot_lines:
@@ -1236,7 +1294,7 @@ def approve_transfer_order_approval(to_id, approval_id):
             qty = int(snap["picked_in_snapshot"])
             if qty <= 0:
                 continue
-            g.db.execute(
+            update = g.db.execute(
                 text(
                     """
                     UPDATE transfer_order_lines
@@ -1247,11 +1305,16 @@ def approve_transfer_order_approval(to_id, approval_id):
                                     THEN 'APPROVED'
                                ELSE status
                            END
-                     WHERE to_line_id = :lid
+                     WHERE to_line_id = :lid AND to_id = :tid AND item_id = :iid
+                       AND picked_qty - approved_qty >= :qty AND status <> 'SHORT_CLOSED'
                     """
                 ),
-                {"qty": qty, "lid": line_id},
+                {"qty": qty, "lid": line_id, "tid": to_id, "iid": item_id},
             )
+            if not update.rowcount:
+                raise ValueError("stale approval snapshot")
+            if header.receipt_mode == "partial":
+                continue
             _decrement_source_inventory(
                 g.db, item_id, header.source_warehouse_id, qty,
             )
@@ -1304,7 +1367,8 @@ def approve_transfer_order_approval(to_id, approval_id):
         details={
             "to_id": to_id,
             "to_number": header.to_number,
-            "line_count": len(event_lines),
+            "line_count": len(snapshot_lines),
+            "receipt_mode": header.receipt_mode,
         },
     )
 
@@ -1344,9 +1408,77 @@ def approve_transfer_order_approval(to_id, approval_id):
         "to_approval_id": approval_id,
         "status": "APPROVED",
         "to_closed": False,
-        "awaiting_receipt": awaiting_receipt,
-        "line_count": len(event_lines),
+        "awaiting_receipt": awaiting_receipt and header.receipt_mode == "legacy",
+        "awaiting_dispatch": awaiting_receipt and header.receipt_mode == "partial",
+        "line_count": len(snapshot_lines),
     })
+
+
+@admin_bp.post("/transfer-orders/<int:to_id>/dispatch")
+@require_auth
+@require_admin_or_page_permission("transfer-orders")
+@with_db
+def dispatch_transfer_order(to_id):
+    header, error = _lock_order(to_id)
+    if error:
+        return error
+    if request.get_json(silent=True) != {}:
+        return jsonify({"error": "invalid_dispatch_payload"}), 422
+    if header.receipt_mode != "partial":
+        return jsonify({"error": "legacy_transfer"}), 409
+    if header.dispatched_at:
+        return jsonify({"status": header.status})
+    lines = receipts.lock_lines(g.db, to_id)
+    if (header.status != TO_STATUS_APPROVED or not evaluate_to_closure(g.db, to_id)
+            or not any(line.approved_qty for line in lines)):
+        return jsonify({"error": "transfer_not_ready_to_dispatch"}), 409
+    movements = []
+    try:
+        for line in lines:
+            if line.approved_qty:
+                bins = _decrement_source_inventory(
+                    g.db, line.item_id, header.source_warehouse_id, line.approved_qty, legacy=False,
+                )
+                movements.append({"to_line_id": line.to_line_id, "item_id": line.item_id,
+                                  "quantity": line.approved_qty, "bins": bins})
+    except ValueError as exc:
+        g.db.rollback()
+        return jsonify({"error": "dispatch_failed", "detail": str(exc)}), 409
+    g.db.execute(text("UPDATE transfer_orders SET dispatched_at=now(), updated_at=now() WHERE to_id=:tid"),
+                 {"tid": to_id})
+    write_audit_log(g.db, ACTION_TO_DISPATCHED, "TO", to_id, g.current_user["username"],
+                    header.source_warehouse_id, {"to_number": header.to_number, "lines": movements})
+    g.db.commit()
+    return jsonify({"status": header.status})
+
+
+def _partial_result(operation, model, header, **kwargs):
+    try:
+        body = model.model_validate(request.get_json(silent=True))
+        status = operation(g.db, header, g.current_user, body=body, **kwargs)
+    except ValidationError as exc:
+        return jsonify({"error": "validation_error",
+                        "details": exc.errors(include_input=False, include_context=False, include_url=False)}), 422
+    except receipts.ReceiptError as exc:
+        g.db.rollback()
+        return jsonify({"error": exc.code}), exc.status
+    g.db.commit()
+    return jsonify({"status": status})
+
+
+@admin_bp.post("/transfer-orders/<int:to_id>/receipt-exceptions/<int:exception_id>/resolve")
+@require_auth
+@require_admin_or_page_permission("transfer-orders")
+@with_db
+def resolve_transfer_exception(to_id, exception_id):
+    header, error = _lock_order(to_id, destination=True)
+    if error:
+        return error
+    if not has_override(OVERRIDE_TRANSFER_RECEIPT_RESOLVE):
+        return jsonify({"error": "receipt_resolution_forbidden"}), 403
+    if header.receipt_mode != "partial":
+        return jsonify({"error": "legacy_transfer"}), 409
+    return _partial_result(receipts.resolve, receipts.Resolution, header, exception_id=exception_id)
 
 
 @admin_bp.post("/transfer-orders/<int:to_id>/receive")
@@ -1354,15 +1486,13 @@ def approve_transfer_order_approval(to_id, approval_id):
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def receive_transfer_order(to_id):
-    header = g.db.execute(
-        text("SELECT to_number, status, destination_warehouse_id FROM transfer_orders WHERE to_id = :tid FOR UPDATE"),
-        {"tid": to_id},
-    ).fetchone()
-    if not header:
-        return jsonify({"error": "Transfer order not found"}), 404
-    allowed, denied = check_warehouse_access(header.destination_warehouse_id)
-    if not allowed:
-        return denied
+    header, error = _lock_order(to_id, destination=True)
+    if error:
+        return error
+    if header.receipt_mode == "partial":
+        return _partial_result(receipts.receive, receipts.Receipt, header)
+    if request.get_data() and request.get_json(silent=True) != {}:
+        return jsonify({"error": "legacy_transfer"}), 409
     if header.status == TO_STATUS_CLOSED:
         return jsonify({"status": TO_STATUS_CLOSED})
     if header.status != TO_STATUS_APPROVED:
@@ -1398,6 +1528,9 @@ def receive_transfer_order(to_id):
 @require_admin_or_page_permission("transfer-orders")
 @with_db
 def reject_transfer_order_approval(to_id, approval_id):
+    header, error = _lock_order(to_id)
+    if error:
+        return error
     body = request.get_json() or {}
     rejection_reason = (body.get("rejection_reason") or "").strip()[:1000]
     approval = g.db.execute(
@@ -1436,14 +1569,6 @@ def reject_transfer_order_approval(to_id, approval_id):
             "aid": approval_id,
         },
     )
-
-    header = g.db.execute(
-        text(
-            "SELECT to_number, source_warehouse_id "
-            "  FROM transfer_orders WHERE to_id = :tid"
-        ),
-        {"tid": to_id},
-    ).fetchone()
 
     write_audit_log(
         g.db,

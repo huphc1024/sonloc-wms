@@ -57,8 +57,8 @@ def _seed_to(source_wh=1, dest_wh=2, status="OPEN", created_by="t293"):
         cur.execute(
             "INSERT INTO transfer_orders "
             "(to_number, source_warehouse_id, destination_warehouse_id, "
-            " status, created_by, external_id) "
-            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING to_id",
+            " status, created_by, external_id, receipt_mode) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 'legacy') RETURNING to_id",
             (
                 f"TO-T293-{uuid.uuid4().hex[:8]}",
                 source_wh, dest_wh, status, created_by, str(uuid.uuid4()),
@@ -402,8 +402,13 @@ class TestApprove:
             assert order["source_warehouse_code"] == "APT-LAB"
             assert order["destination_warehouse_code"] == "VIRTUAL"
         assert detail_order["can_receive"] is True
+        assert detail_order["receipt_mode"] == "legacy"
+        assert detail_order["can_dispatch"] is False
+        assert client.post(detail_path + "/dispatch", headers=source_headers, json={}).status_code == 409
 
         receive_path = f"{detail_path}/receive"
+        assert client.post(receive_path, headers=destination_headers,
+                           json={"receipt_key": str(uuid.uuid4()), "lines": []}).status_code == 409
         assert client.post(receive_path, headers=source_headers).status_code == 403
         for _ in range(2):
             response = client.post(receive_path, headers=destination_headers)

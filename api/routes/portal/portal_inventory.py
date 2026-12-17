@@ -48,7 +48,7 @@ def inventory():
                    w.warehouse_name,
                    SUM(inv.quantity_on_hand)                          AS on_hand,
                    SUM(inv.quantity_allocated)                        AS allocated,
-                   SUM(CASE WHEN b.bin_type = 'Quarantine' THEN 0
+                   SUM(CASE WHEN b.bin_type IN ('Quarantine', 'Staging') THEN 0
                             ELSE inv.quantity_on_hand - inv.quantity_allocated END) AS available
             FROM inventory inv
             JOIN items i      ON i.item_id = inv.item_id

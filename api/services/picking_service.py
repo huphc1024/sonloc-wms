@@ -681,6 +681,19 @@ def get_next_task(db, batch_id):
     return result
 
 
+def _record_transfer_pick(db, task, quantity):
+    from services.transfer_order_service import (
+        OverPickAttempt, maybe_promote_header_to_partially_picked, update_transfer_order_line_picked,
+    )
+    status = db.execute(text("SELECT status FROM transfer_orders WHERE to_id = :tid FOR UPDATE"),
+                        {"tid": task.to_id}).scalar()
+    if status not in ("OPEN", "PARTIALLY_PICKED"):
+        raise OverPickAttempt("Transfer no longer open for picking")
+    if quantity:
+        update_transfer_order_line_picked(db, task.to_line_id, quantity)
+        maybe_promote_header_to_partially_picked(db, task.to_id)
+
+
 def confirm_pick(db, pick_task_id, scanned_barcode, quantity_picked, username):
     # 1. Load pick task
     task = db.execute(
@@ -691,7 +704,7 @@ def confirm_pick(db, pick_task_id, scanned_barcode, quantity_picked, username):
                    pt.item_id, pt.bin_id, pt.pallet_id, pt.quantity_to_pick, pt.status,
                    pt.tote_number
             FROM pick_tasks pt
-            WHERE pt.pick_task_id = :tid
+            WHERE pt.pick_task_id = :tid FOR UPDATE
             """
         ),
         {"tid": pick_task_id},
@@ -750,18 +763,7 @@ def confirm_pick(db, pick_task_id, scanned_barcode, quantity_picked, username):
     # XOR CHECK on pick_tasks guarantees exactly one of so_id / to_id
     # is non-NULL so the branches are mutually exclusive.
     if task.to_id is not None:
-        # v1.8.0 (#292): TO line picked-qty + status update via the
-        # WHERE-clause guard helper. Raises OverPickAttempt when a
-        # concurrent picker has already filled the line; the route
-        # surfaces 409.
-        from services.transfer_order_service import (
-            maybe_promote_header_to_partially_picked,
-            update_transfer_order_line_picked,
-        )
-        update_transfer_order_line_picked(
-            db, task.to_line_id, quantity_picked,
-        )
-        maybe_promote_header_to_partially_picked(db, task.to_id)
+        _record_transfer_pick(db, task, quantity_picked)
     else:
         breakdown = db.execute(
             text("SELECT id, so_id, so_line_id, quantity FROM wave_pick_breakdown WHERE pick_task_id = :tid ORDER BY so_id"),
@@ -801,7 +803,7 @@ def confirm_pick(db, pick_task_id, scanned_barcode, quantity_picked, username):
     # TO picks v1.8.0 (#293): inventory does NOT change at pick time.
     # The TO reservation (quantity_allocated, set at import) persists
     # through pick + submit; inventory moves source -> destination
-    # only when an admin approves the picker's submission. A
+    # on legacy approval or explicit dispatch of a new transfer. A
     # rejection therefore leaves source stock intact for re-pick;
     # short-close on the line is the operator-side closeout.
     if task.to_id is None:
@@ -926,9 +928,9 @@ def short_pick(db, pick_task_id, quantity_available, username):
         text(
             """
             SELECT pt.pick_task_id, pt.batch_id, pt.so_id, pt.so_line_id, pt.item_id,
-                   pt.bin_id, pt.quantity_to_pick, pt.status, pt.tote_number
+                   pt.bin_id, pt.quantity_to_pick, pt.status, pt.tote_number, pt.to_id, pt.to_line_id
             FROM pick_tasks pt
-            WHERE pt.pick_task_id = :tid
+            WHERE pt.pick_task_id = :tid FOR UPDATE
             """
         ),
         {"tid": pick_task_id},
@@ -959,6 +961,62 @@ def short_pick(db, pick_task_id, quantity_available, username):
         {"qty": quantity_available, "user": username, "tid": pick_task_id, "task_status": TASK_SHORT},
     )
 
+    # As with a full transfer pick, hold the entire reservation until
+    # short-close and dispatch. Only sales picks debit stock here.
+    if task.to_id is not None:
+        _record_transfer_pick(db, task, quantity_available)
+    else:
+        _short_pick_sales_order(db, task, quantity_available)
+
+    item = db.execute(
+        text("SELECT sku FROM items WHERE item_id = :iid"),
+        {"iid": task.item_id},
+    ).fetchone()
+    batch = db.execute(
+        text("SELECT warehouse_id FROM pick_batches WHERE batch_id = :bid"),
+        {"bid": task.batch_id},
+    ).fetchone()
+    from constants import ACTION_TO_LINE_PICKED
+    transfer = task.to_id is not None
+    write_audit_log(
+        db,
+        action_type=ACTION_TO_LINE_PICKED if transfer else ACTION_PICK,
+        entity_type="TO_LINE" if transfer else "SO",
+        entity_id=task.to_line_id if transfer else task.so_id,
+        user_id=username,
+        warehouse_id=batch.warehouse_id,
+        details={
+            "pick_task_id": pick_task_id,
+            "item_id": task.item_id,
+            "sku": item.sku,
+            "quantity_to_pick": task.quantity_to_pick,
+            "quantity_picked": quantity_available,
+            "shortage": shortage,
+            "bin_id": task.bin_id,
+            "batch_id": task.batch_id,
+            "type": "SHORT_PICK",
+        },
+    )
+    db.commit()
+    bin_row = db.execute(
+        text("SELECT bin_code FROM bins WHERE bin_id = :bid"),
+        {"bid": task.bin_id},
+    ).fetchone()
+    return {
+        "task": {
+            "pick_task_id": pick_task_id,
+            "status": TASK_SHORT,
+            "sku": item.sku,
+            "quantity_to_pick": task.quantity_to_pick,
+            "quantity_picked": quantity_available,
+            "shortage": shortage,
+            "bin_code": bin_row.bin_code,
+        },
+    }
+
+
+def _short_pick_sales_order(db, task, quantity_available):
+    pick_task_id = task.pick_task_id
     # 3. Update inventory (floor at zero for safety)
     db.execute(
         text(
@@ -1007,56 +1065,6 @@ def short_pick(db, pick_task_id, quantity_available, username):
             ),
             {"qty": quantity_available, "sol_id": task.so_line_id},
         )
-
-    # 5. Audit log
-    item = db.execute(
-        text("SELECT sku FROM items WHERE item_id = :iid"),
-        {"iid": task.item_id},
-    ).fetchone()
-
-    batch = db.execute(
-        text("SELECT warehouse_id FROM pick_batches WHERE batch_id = :bid"),
-        {"bid": task.batch_id},
-    ).fetchone()
-
-    write_audit_log(
-        db,
-        action_type=ACTION_PICK,
-        entity_type="SO",
-        entity_id=task.so_id,
-        user_id=username,
-        warehouse_id=batch.warehouse_id,
-        details={
-            "pick_task_id": pick_task_id,
-            "item_id": task.item_id,
-            "sku": item.sku,
-            "quantity_to_pick": task.quantity_to_pick,
-            "quantity_picked": quantity_available,
-            "shortage": shortage,
-            "bin_id": task.bin_id,
-            "batch_id": task.batch_id,
-            "type": "SHORT_PICK",
-        },
-    )
-
-    db.commit()
-
-    bin_row = db.execute(
-        text("SELECT bin_code FROM bins WHERE bin_id = :bid"),
-        {"bid": task.bin_id},
-    ).fetchone()
-
-    return {
-        "task": {
-            "pick_task_id": pick_task_id,
-            "status": TASK_SHORT,
-            "sku": item.sku,
-            "quantity_to_pick": task.quantity_to_pick,
-            "quantity_picked": quantity_available,
-            "shortage": shortage,
-            "bin_code": bin_row.bin_code,
-        },
-    }
 
 
 def complete_batch(db, batch_id, username):

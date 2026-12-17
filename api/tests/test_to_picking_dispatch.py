@@ -275,8 +275,8 @@ class TestStartPicking:
         to_id = _seed_to()
         line1 = _seed_to_line(to_id, item_id=1, line_number=1, committed=5)
         line2 = _seed_to_line(to_id, item_id=2, line_number=2, committed=3)
-        _seed_inventory(1, 1, on_hand=10, bin_id=1)
-        _seed_inventory(2, 1, on_hand=10, bin_id=2)
+        _seed_inventory(1, 1, on_hand=10, bin_id=3)
+        _seed_inventory(2, 1, on_hand=10, bin_id=4)
 
         resp = client.post(
             f"/api/admin/transfer-orders/{to_id}/start-picking",

@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "648fc6e5dccd321dc0ff8f0de71d4d804beed415bee0aa9d01257f2dec9ea8fb"
+    "sha256": "1df9c1802418e4895a02b81026f402f01a2866dfd224dc08b5695c05693db828"
   },
   "migrations": [
     {
@@ -463,6 +463,11 @@
       "id": 99,
       "filename": "099_sales_order_discount_snapshot.sql",
       "sha256": "21e638551038d4128e9e11026e2883e9e9b3c71abedf52682c5842d4cf59fab2"
+    },
+    {
+      "id": 100,
+      "filename": "100_transfer_receipts.sql",
+      "sha256": "aa184ca145d555520e1cc4b8c6afd64aeae3af5951ab201eba1d3c80c0a829c8"
     }
   ]
 }

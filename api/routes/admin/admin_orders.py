@@ -1688,7 +1688,7 @@ def create_sales_order(validated):
                        (inv.quantity_on_hand - inv.quantity_allocated) AS available
                   FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id
                  WHERE inv.item_id = :iid AND inv.warehouse_id = :wid
-                   AND b.bin_type <> 'Quarantine'
+                   AND b.bin_type IN ('Pickable', 'PickableStaging')
                    AND inv.quantity_on_hand > inv.quantity_allocated
                  ORDER BY available DESC, inv.inventory_id
                  FOR UPDATE OF inv
@@ -2213,7 +2213,7 @@ def adjust_sales_order_line_allocation(so_id, so_line_id, validated):
                 "SELECT inv.inventory_id, (inv.quantity_on_hand - inv.quantity_allocated) AS available "
                 "  FROM inventory inv JOIN bins b ON b.bin_id = inv.bin_id "
                 " WHERE inv.item_id = :iid AND inv.warehouse_id = :wh "
-                "   AND b.bin_type <> 'Quarantine' "
+                "   AND b.bin_type IN ('Pickable', 'PickableStaging') "
                 "   AND inv.quantity_on_hand > inv.quantity_allocated "
                 " ORDER BY available DESC, inv.inventory_id "
                 " FOR UPDATE OF inv"
@@ -2453,6 +2453,7 @@ def admin_pick_available_bins(so_id, so_line_id):
                 ON pb.item_id = inv.item_id AND pb.bin_id = inv.bin_id
              WHERE inv.item_id = :iid
                AND b.warehouse_id = :wh
+               AND b.bin_type IN ('Pickable', 'PickableStaging')
                AND inv.quantity_on_hand - inv.quantity_allocated > 0
              ORDER BY pb.priority NULLS LAST, b.bin_code ASC
             """

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo, useRef } from 'react';
 import { api } from '../api.js';
 import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
@@ -16,6 +16,24 @@ const STATUS_OPTIONS = [
 ];
 
 const APPROVAL_STATUS_OPTIONS = ['PENDING', 'APPROVED', 'REJECTED'];
+
+const RECEIPT_MODAL_SIZE = 'wide';
+const RECEIPT_FIELDS = ['good_qty', 'damaged_qty', 'excess_qty'];
+const EXCEPTION_RESOLUTIONS = {
+  short: ['write_off', 'keep_waiting'],
+  over: ['accept_extra', 'reject_extra'],
+  damaged: ['keep_quarantined'],
+};
+
+function newReceiptKey() {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  // getRandomValues is also available when Admin is served over LAN HTTP.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
 
 function parseCsv(text) {
   // Lightweight client-side CSV parse mirroring Imports.jsx behaviour.
@@ -82,8 +100,15 @@ export default function TransferOrders() {
   const [selected, setSelected] = useState(null);  // detail modal TO
   const [detailLines, setDetailLines] = useState([]);
   const [detailApprovals, setDetailApprovals] = useState([]);
+  const [receiptExceptions, setReceiptExceptions] = useState([]);
   const [actionError, setActionError] = useState('');
   const [receiving, setReceiving] = useState(false);
+  const [receiptDraft, setReceiptDraft] = useState({});
+  const [closeShort, setCloseShort] = useState(false);
+  const [exceptionDraft, setExceptionDraft] = useState(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [receiptNeedsRefresh, setReceiptNeedsRefresh] = useState(false);
+  const receiptKeys = useRef(new Map());
 
   const [importing, setImporting] = useState(false);
   const [importForm, setImportForm] = useState({
@@ -123,27 +148,105 @@ export default function TransferOrders() {
     }
   }
 
+  async function loadDetail(toId) {
+    const res = await api.get(`/admin/transfer-orders/${toId}`);
+    if (!res?.ok) return false;
+    const data = await res.json();
+    setSelected(data.transfer_order);
+    setDetailLines(data.lines || []);
+    setDetailApprovals(data.approvals || []);
+    setReceiptExceptions(data.receipt_exceptions || []);
+    return true;
+  }
+
+  function resetReceiptDrafts() {
+    setReceiptDraft({});
+    setCloseShort(false);
+    setExceptionDraft(null);
+  }
+
   async function viewTO(to) {
-    const res = await api.get(`/admin/transfer-orders/${to.to_id}`);
-    if (res?.ok) {
-      const data = await res.json();
-      setSelected(data.transfer_order);
-      setDetailLines(data.lines || []);
-      setDetailApprovals(data.approvals || []);
-      setActionError('');
-    }
+    if (!await loadDetail(to.to_id)) return;
+    resetReceiptDrafts();
+    setReceiptNeedsRefresh(false);
+    setActionError('');
   }
 
   async function refreshDetail() {
-    if (!selected) return;
-    const res = await api.get(`/admin/transfer-orders/${selected.to_id}`);
-    if (res?.ok) {
-      const data = await res.json();
-      setSelected(data.transfer_order);
-      setDetailLines(data.lines || []);
-      setDetailApprovals(data.approvals || []);
-    }
+    if (!selected) return false;
+    const refreshed = await loadDetail(selected.to_id);
     loadOrders();
+    return refreshed;
+  }
+
+  async function refreshReceiptDetail(conflict = false) {
+    try {
+      if (await refreshDetail()) {
+        resetReceiptDrafts();
+        setReceiptNeedsRefresh(false);
+        setActionError(conflict ? t('transferOrders.receiptConflict') : '');
+        return;
+      }
+    } catch {
+      // Keep receipt actions disabled until the displayed quantities are current.
+    }
+    setActionError(t('transferOrders.receiptRefreshFailed'));
+  }
+
+  async function runReceiptAction(path, body, errorKey, fingerprint) {
+    if (receiptBusy || receiptNeedsRefresh) return;
+    setActionError('');
+    setReceiptBusy(true);
+    try {
+      const response = await api.post(`/admin/transfer-orders/${selected.to_id}/${path}`, body);
+      const conflict = response?.status === 409;
+      if (response?.ok || conflict) {
+        if (fingerprint) receiptKeys.current.delete(fingerprint);
+        setReceiptNeedsRefresh(true);
+        await refreshReceiptDetail(conflict);
+      } else {
+        setActionError(t(errorKey));
+      }
+    } catch {
+      setActionError(t(errorKey));
+    } finally {
+      setReceiptBusy(false);
+    }
+  }
+
+  function submitReceipt(event) {
+    event.preventDefault();
+    if (receiptBusy || receiptNeedsRefresh || !selected.can_receive) return;
+    const invalidInput = Array.from(event.currentTarget.elements).find((input) => input.validity?.badInput);
+    if (invalidInput) {
+      invalidInput.reportValidity();
+      return;
+    }
+    const lines = [];
+    for (const line of detailLines) {
+      const quantities = Object.fromEntries(RECEIPT_FIELDS.map((field) => [
+        field, Number(receiptDraft[line.to_line_id]?.[field] || 0),
+      ]));
+      if (Object.values(quantities).some((qty) => !Number.isSafeInteger(qty) || qty < 0)
+          || quantities.good_qty + quantities.damaged_qty > line.remaining_qty) {
+        setActionError(t('transferOrders.receiptQtyInvalid', { sku: line.sku }));
+        return;
+      }
+      if (Object.values(quantities).some((qty) => qty > 0)) {
+        lines.push({ to_line_id: line.to_line_id, ...quantities });
+      }
+    }
+    if (!closeShort && lines.length === 0) {
+      setActionError(t('transferOrders.receiptEmpty'));
+      return;
+    }
+    const payload = { close_short: closeShort, lines };
+    const fingerprint = JSON.stringify([selected.to_id, payload]);
+    if (!receiptKeys.current.has(fingerprint)) receiptKeys.current.set(fingerprint, newReceiptKey());
+    return runReceiptAction(
+      'receive', { receipt_key: receiptKeys.current.get(fingerprint), ...payload },
+      'transferOrders.partialReceiveFailed', fingerprint,
+    );
   }
 
   async function receiveTO() {
@@ -333,6 +436,15 @@ export default function TransferOrders() {
     return code || warehouses.find((warehouse) => warehouse.warehouse_id === id)?.warehouse_code || id;
   }
 
+  function renderTransferStatus(transfer) {
+    if (transfer.receipt_mode === 'partial' && transfer.receipt_phase) {
+      return t(`transferOrders.phase.${transfer.receipt_phase}`);
+    }
+    return transfer.status === 'APPROVED' && transfer.receipt_mode !== 'partial'
+      ? t('transferOrders.awaitingReceipt')
+      : <StatusTag status={transfer.status} />;
+  }
+
   const columns = [
     { key: 'to_number', labelKey: 'transferOrders.number', mono: true },
     {
@@ -345,7 +457,7 @@ export default function TransferOrders() {
       labelKey: 'transferOrders.dest',
       render: (r) => warehouseCode(r.destination_warehouse_id, r.destination_warehouse_code),
     },
-    { key: 'status', labelKey: 'common.status', render: (r) => r.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={r.status} /> },
+    { key: 'status', labelKey: 'common.status', render: renderTransferStatus },
     { key: 'created_by', labelKey: 'transferOrders.createdBy' },
     {
       key: 'created_at',
@@ -363,6 +475,10 @@ export default function TransferOrders() {
     && detailApprovals.length === 0;
   const canStartPicking = selected && ['OPEN', 'PARTIALLY_PICKED'].includes(selected.status)
     && detailLines.some((l) => l.committed_qty > l.picked_qty && l.status !== 'SHORT_CLOSED');
+  const isPartial = selected?.receipt_mode === 'partial';
+  const showReceiptProgress = isPartial && selected.receipt_phase != null;
+  const showReceiptForm = isPartial && selected.can_receive;
+  const receiptDisabled = receiptBusy || receiptNeedsRefresh;
 
   return (
     <div>
@@ -408,23 +524,38 @@ export default function TransferOrders() {
       {selected && (
         <Modal
           title={`TO ${selected.to_number}`}
-          onClose={() => setSelected(null)}
+          size={isPartial ? RECEIPT_MODAL_SIZE : undefined}
+          onClose={() => { if (!receiptBusy) setSelected(null); }}
           footer={
             <>
               <button className="btn btn-danger" onClick={deleteTO} disabled={!canDelete}>{t('common.delete')}</button>
               <button className="btn" onClick={cancelTO} disabled={!canCancel}>{t('transferOrders.cancelTo')}</button>
               <button className="btn btn-primary" onClick={startPicking} disabled={!canStartPicking}>{t('transferOrders.startPicking')}</button>
-              {selected.can_receive && (
+              {isPartial && selected.can_dispatch && (
+                <button type="button" className="btn btn-primary" disabled={receiptDisabled}
+                  onClick={() => runReceiptAction('dispatch', {}, 'transferOrders.dispatchFailed')}>
+                  {t('transferOrders.confirmDispatch')}
+                </button>
+              )}
+              {!isPartial && selected.can_receive && (
                 <button type="button" className="btn btn-primary" onClick={receiveTO} disabled={receiving}>
                   {t(receiving ? 'common.saving' : 'transferOrders.confirmReceipt')}
                 </button>
               )}
-              <button className="btn" onClick={() => setSelected(null)}>{t('common.close')}</button>
+              <button className="btn" disabled={receiptBusy} onClick={() => setSelected(null)}>{t('common.close')}</button>
             </>
           }
         >
           {actionError && (
-            <div className="form-error" style={{ marginBottom: 12 }}>{actionError}</div>
+            <div className="form-error" role="alert" style={{ marginBottom: 12 }}>{actionError}</div>
+          )}
+          {receiptNeedsRefresh && !receiptBusy && (
+            <button type="button" className="btn" style={{ marginBottom: 12 }} onClick={async () => {
+              setReceiptBusy(true);
+              try { await refreshReceiptDetail(); } finally { setReceiptBusy(false); }
+            }}>
+              {t('transferOrders.reloadTransfer')}
+            </button>
           )}
           <div className="detail-grid" style={{ marginBottom: 16 }}>
             <span className="detail-label">{t('transferOrders.sourceWh')}</span>
@@ -432,7 +563,7 @@ export default function TransferOrders() {
             <span className="detail-label">{t('transferOrders.destWh')}</span>
             <span>{warehouseCode(selected.destination_warehouse_id, selected.destination_warehouse_code)}</span>
             <span className="detail-label">{t('common.status')}</span>
-            <span>{selected.status === 'APPROVED' ? t('transferOrders.awaitingReceipt') : <StatusTag status={selected.status} />}</span>
+            <span>{renderTransferStatus(selected)}</span>
             <span className="detail-label">{t('transferOrders.createdBy')}</span>
             <span>{selected.created_by}</span>
             <span className="detail-label">{t('common.notes')}</span>
@@ -440,6 +571,7 @@ export default function TransferOrders() {
           </div>
 
           <strong style={{ fontSize: 13 }}>{t('salesOrders.lines')}</strong>
+          <div style={isPartial ? { overflowX: 'auto' } : undefined}>
           <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse', marginBottom: 16 }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border)' }}>
@@ -449,6 +581,16 @@ export default function TransferOrders() {
                 <th style={{ ...thStyle, textAlign: 'right' }}>{t('transferOrders.committed')}</th>
                 <th style={{ ...thStyle, textAlign: 'right' }}>{t('salesOrders.picked')}</th>
                 <th style={{ ...thStyle, textAlign: 'right' }}>{t('transferOrders.approved')}</th>
+                {showReceiptProgress && (
+                  <>
+                    <th style={thStyle}>{t('transferOrders.receivedGood')}</th>
+                    <th style={thStyle}>{t('transferOrders.receivedDamaged')}</th>
+                    <th style={thStyle}>{t('transferOrders.remaining')}</th>
+                  </>
+                )}
+                {showReceiptForm && RECEIPT_FIELDS.map((field) => (
+                  <th key={field} style={thStyle}>{t(`transferOrders.receipt.${field}`)}</th>
+                ))}
                 <th style={thStyle}>{t('common.status')}</th>
                 <th style={thStyle}></th>
               </tr>
@@ -462,16 +604,141 @@ export default function TransferOrders() {
                   <td className="mono" style={{ ...tdStyle, textAlign: 'right' }}>{l.committed_qty}</td>
                   <td className="mono" style={{ ...tdStyle, textAlign: 'right' }}>{l.picked_qty}</td>
                   <td className="mono" style={{ ...tdStyle, textAlign: 'right' }}>{l.approved_qty}</td>
+                  {showReceiptProgress && (
+                    <>
+                      <td className="mono" style={tdStyle}>{l.received_good_qty ?? 0}</td>
+                      <td className="mono" style={tdStyle}>{l.received_damaged_qty ?? 0}</td>
+                      <td className="mono" style={tdStyle}>{l.remaining_qty ?? 0}</td>
+                    </>
+                  )}
+                  {showReceiptForm && RECEIPT_FIELDS.map((field) => (
+                    <td key={field} style={tdStyle}>
+                      <input
+                        aria-label={t('transferOrders.receiptInput', {
+                          sku: l.sku, kind: t(`transferOrders.receipt.${field}`),
+                        })}
+                        className="form-input"
+                        form="transfer-order-receipt"
+                        type="number"
+                        min="0"
+                        step="1"
+                        style={{ width: 80 }}
+                        value={receiptDraft[l.to_line_id]?.[field] ?? ''}
+                        disabled={receiptDisabled}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setReceiptDraft((draft) => ({
+                            ...draft, [l.to_line_id]: { ...draft[l.to_line_id], [field]: value },
+                          }));
+                        }}
+                      />
+                    </td>
+                  ))}
                   <td style={tdStyle}><StatusTag status={l.status} /></td>
                   <td style={tdStyle}>
                     {l.status !== 'SHORT_CLOSED' && l.status !== 'APPROVED' && l.committed_qty > l.approved_qty && (
-                      <button className="btn btn-sm" onClick={() => shortCloseLine(l.to_line_id)}>Short-Close</button>
+                      <button type="button" className="btn btn-sm" onClick={() => shortCloseLine(l.to_line_id)}>Short-Close</button>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
+          {showReceiptForm && (
+            <form id="transfer-order-receipt" onSubmit={submitReceipt} noValidate
+              style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <label>
+                <input type="checkbox" checked={closeShort} disabled={receiptDisabled}
+                  onChange={(event) => setCloseShort(event.target.checked)} />
+                {' '}{t('transferOrders.closeShortReceipt')}
+              </label>
+              <button type="submit" className="btn btn-primary" disabled={receiptDisabled}>
+                {t('transferOrders.recordReceipt')}
+              </button>
+            </form>
+          )}
+
+          {isPartial && receiptExceptions.length > 0 && (
+            <>
+              <strong style={{ fontSize: 13 }}>{t('transferOrders.receiptExceptions')}</strong>
+              <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse', marginBottom: 16 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                    <th style={thStyle}>{t('common.sku')}</th>
+                    <th style={thStyle}>{t('transferOrders.exceptionKind')}</th>
+                    <th style={thStyle}>{t('transferOrders.exceptionQuantity')}</th>
+                    <th style={thStyle}>{t('common.status')}</th>
+                    <th style={thStyle}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receiptExceptions.map((record) => {
+                    const line = detailLines.find((entry) => entry.to_line_id === record.to_line_id);
+                    const resolutions = EXCEPTION_RESOLUTIONS[record.kind];
+                    const canResolve = record.status === 'pending' && record.can_resolve
+                      && selected.can_resolve_exceptions && resolutions;
+                    return (
+                      <Fragment key={record.exception_id}>
+                        <tr style={{ borderBottom: '1px solid var(--border)' }}>
+                          <td className="mono" style={tdStyle}>{line?.sku ?? record.to_line_id}</td>
+                          <td style={tdStyle}>{t(`transferOrders.exception.${record.kind}`)}</td>
+                          <td className="mono" style={tdStyle}>{record.quantity}</td>
+                          <td style={tdStyle}>{t(`transferOrders.exception.${record.status}`)}</td>
+                          <td style={tdStyle}>
+                            {canResolve && (
+                              <button type="button" className="btn btn-sm" disabled={receiptDisabled}
+                                onClick={() => setExceptionDraft({ id: record.exception_id, resolution: '', reason: '' })}>
+                                {t('transferOrders.reviewException')}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                        {canResolve && exceptionDraft?.id === record.exception_id && (
+                          <tr>
+                            <td colSpan={5} style={tdStyle}>
+                              <form onSubmit={(event) => {
+                                event.preventDefault();
+                                if (!resolutions.includes(exceptionDraft.resolution) || !exceptionDraft.reason.trim()) return;
+                                runReceiptAction(
+                                  `receipt-exceptions/${record.exception_id}/resolve`,
+                                  { resolution: exceptionDraft.resolution, reason: exceptionDraft.reason.trim() },
+                                  'transferOrders.resolveExceptionFailed',
+                                );
+                              }}>
+                                <label className="form-group">
+                                  {t('transferOrders.exceptionDecision')}
+                                  <select className="form-select" value={exceptionDraft.resolution} required disabled={receiptDisabled}
+                                    onChange={(event) => setExceptionDraft({ ...exceptionDraft, resolution: event.target.value })}>
+                                    <option value="">{t('transferOrders.selectExceptionDecision')}</option>
+                                    {resolutions.map((resolution) => (
+                                      <option key={resolution} value={resolution}>{t(`transferOrders.resolution.${resolution}`)}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="form-group">
+                                  {t(exceptionDraft.resolution === 'accept_extra' ? 'transferOrders.originEvidence' : 'backorders.reason')}
+                                  <textarea className="form-input" rows={2} value={exceptionDraft.reason} required disabled={receiptDisabled}
+                                    onChange={(event) => setExceptionDraft({ ...exceptionDraft, reason: event.target.value })} />
+                                </label>
+                                <button type="submit" className="btn btn-primary" disabled={receiptDisabled || !exceptionDraft.resolution || !exceptionDraft.reason.trim()}>
+                                  {t('transferOrders.approve')}
+                                </button>
+                                {' '}
+                                <button type="button" className="btn" disabled={receiptBusy} onClick={() => setExceptionDraft(null)}>
+                                  {t('common.cancel')}
+                                </button>
+                              </form>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
 
           {detailApprovals.length > 0 && (
             <>
