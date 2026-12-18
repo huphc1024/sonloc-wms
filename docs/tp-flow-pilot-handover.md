@@ -71,7 +71,7 @@ Bản thử tự dừng khoảng 16:12 16/12/2026 giờ Việt Nam. Khi dừng, 
 | Mục | Bằng chứng cần có trước khi ký |
 | --- | --- |
 | TP-010 / M06 | Đã chốt PASS 4/4 trên bốn hostname pilot local bằng Chrome tại `37f385c`, với dữ liệu tổng hợp. Ops và Test Lead xác nhận lại trên hostname sẽ bàn giao nếu pilot triển khai ngoài máy local. |
-| TP-010 / M08–M09 | Cả hai ca PASS trên Chrome loopback với Alpha/Beta tổng hợp, build từ ứng viên cục bộ sau `37f385c`. Đã kiểm danh sách, phân trang và chi tiết theo chủ, thu/cấp lại quyền tồn, SO Admin mới đúng chủ và POST Portal bị chặn với số liệu giữ chỗ giữ nguyên. Đối chiếu kết quả với build được chọn khi ký. |
+| TP-010 / M08–M09 | PASS 4/4 khi chạy lại trên Chrome loopback và PostgreSQL 18.4 tổng hợp cho Alpha/Beta tại `5788bd8`. Đã kiểm danh sách và phân trang theo chủ, thu/cấp lại quyền tồn, SO Admin đúng chủ, Portal trả 404 cho chủ khác và từ chối POST với 403. Sau POST, số đơn, số dòng và lượng giữ chỗ giữ nguyên. Bằng chứng tại `sentry-wms/outputs/tmp/pilot-gate-5788bd8/evidence.json`. |
 | TP-010 / M20 | Đã chốt PASS trên Alpha/Beta tổng hợp, build `37f385c`. Nếu bật webhook trong pilot, Ops xác nhận đích HTTPS, Redis/pubsub và phạm vi egress trên môi trường đích rồi chạy smoke test. Nếu pilot tắt webhook, PM ghi Không áp dụng cho môi trường đích. |
 | TP-010 / M22 | PASS 4/4 khi chạy lại trên Alpha/Beta tổng hợp, build `37f385c` và hạn mức hai kho. Hai runtime pilot local đã xác nhận cùng hạn mức. |
 | TP-011 | Alpha/Beta local đã gán WMS Kho và hạn mức hai kho trong sổ thuê bao vận hành local. Launcher khởi động đúng hai tenant. API xác nhận hạn mức và hành vi tạo kho trên DB thử cách ly. Nếu dùng Compose, chạy container thật và đối chiếu bằng `--verify-plan`. |
@@ -81,6 +81,17 @@ Bản thử tự dừng khoảng 16:12 16/12/2026 giờ Việt Nam. Khi dừng, 
 
 Nếu một ca được đề xuất **Không áp dụng**, ghi lý do, phạm vi và người duyệt theo ma trận. Giữ quyết định **Chờ duyệt** khi còn thiếu bằng chứng bắt buộc hoặc chữ ký. Khi phát hiện ghi chéo tenant, sai quyền hoặc lệch số liệu, dừng bàn giao và mở phiếu xử lý trước khi chạy lại.
 
+
+### Phiếu quyết định mở pilot · 18/12/2026
+
+**Trạng thái Chờ duyệt.** Ứng viên local `5788bd8` có cùng mã ứng dụng và schema với `7b3d499`. Build Admin/Portal đạt, M08–M09 đạt trên cả hai tenant tổng hợp và TP-022 đã diễn tập nâng cấp qua migration `102`. Khi ký, ghi SHA thực tế đã triển khai.
+
+| Người xác nhận | Nội dung còn cần điền |
+| --- | --- |
+| Chủ nghiệp vụ và chủ dữ liệu | Tenant, kho và tính năng trong đợt mở, bộ dữ liệu được duyệt và danh sách tài khoản theo vai trò/kho. |
+| Ops/DBA | Hostname Admin/Portal, cách triển khai và đường nâng cấp DB đích, đầu mối hỗ trợ. Nếu hostname/TLS khác lab, chạy lại M06. Nếu bật webhook, xác minh đích HTTPS, Redis và egress theo tenant. Compose đang tạm hoãn. |
+| Chủ hệ thống và Ops | RPO, RTO, lịch backup và dữ liệu thuộc phạm vi phục hồi, gồm SQLite hoặc POD nếu dùng. Lượt PostgreSQL tổng hợp trước đó quan sát 0 giao dịch mất, với tối đa 11,125 giây từ khóa ghi đến smoke API. Ghi kết quả kiểm chứng trên cấu hình đích. |
+| Test Lead, Ops và PM | Test Lead và Ops ký bộ bằng chứng cho build và môi trường đã chọn. PM ghi GO hoặc NO-GO, phạm vi, thời điểm và người phụ trách. |
 
 ## TP-022 · Kiểm tra DB Alpha/Beta hiện hữu ngày 16/12/2026
 
