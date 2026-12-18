@@ -75,7 +75,7 @@ Bản thử tự dừng khoảng 16:12 16/12/2026 giờ Việt Nam. Khi dừng, 
 | TP-010 / M20 | Đã chốt PASS trên Alpha/Beta tổng hợp, build `37f385c`. Nếu bật webhook trong pilot, Ops xác nhận đích HTTPS, Redis/pubsub và phạm vi egress trên môi trường đích rồi chạy smoke test. Nếu pilot tắt webhook, PM ghi Không áp dụng cho môi trường đích. |
 | TP-010 / M22 | PASS 4/4 khi chạy lại trên Alpha/Beta tổng hợp, build `37f385c` và hạn mức hai kho. Hai runtime pilot local đã xác nhận cùng hạn mức. |
 | TP-011 | Alpha/Beta local đã gán WMS Kho và hạn mức hai kho trong sổ thuê bao vận hành local. Launcher khởi động đúng hai tenant. API xác nhận hạn mức và hành vi tạo kho trên DB thử cách ly. Nếu dùng Compose, chạy container thật và đối chiếu bằng `--verify-plan`. |
-| TP-022 | Hai bản sao Alpha/Beta tổng hợp trên PostgreSQL 18.4 đã qua nâng cấp `098` và `099` cho ứng viên cục bộ sau `37f385c`. Ops xác nhận đường triển khai cho DB đích. DB có baseline khác hoặc PostgreSQL 16 cần diễn tập riêng. |
+| TP-022 | Hai bản sao Alpha/Beta tổng hợp trên PostgreSQL 18.4 đã qua nâng cấp `098`–`102` cho ứng viên `7b3d499`, gồm chạy lại và khôi phục từ backup. Ops xác nhận đường triển khai cho DB đích. DB có baseline khác hoặc PostgreSQL 16 cần diễn tập riêng. |
 | TP-009 | Đã diễn tập backup, restore và rollback PostgreSQL trên Alpha/Beta tổng hợp. Chủ hệ thống duyệt RPO/RTO và lịch sao lưu cho cấu hình bàn giao. Đã phục hồi SQLite thuê bao local. Xác nhận kho tệp/POD nếu dùng. [Runbook backup/restore](tp-flow-pilot-backup-restore.md) |
 | TP-014 / TP-018 | Nhập thử và đối soát bộ CSV tổng hợp Alpha/Beta đã đạt. Chủ nghiệp vụ chốt bộ dữ liệu được dùng, chức năng và danh sách tài khoản. Ops bàn giao quyền và đầu mối hỗ trợ. Test Lead và Ops ký bằng chứng, PM ký GO/NO-GO. |
 
@@ -93,6 +93,12 @@ Từ bản cấp DB `39a2f4e` tới ứng viên `37f385c`, schema và bộ migra
 Hai bản sao TP-009 được phục hồi vào cluster PostgreSQL 18.4 cách ly. Lượt thử áp lần lượt `098` và `099` bằng `psql` với `ON_ERROR_STOP=1`. Dữ liệu và sequence sẵn có khớp trước và sau nâng cấp. Các trường chiết khấu mới giữ `NULL` trên bản ghi cũ. Cột, ràng buộc và index chiết khấu khớp khi tạo DB trống từ `db/schema.sql` của ứng viên. Chạy lại hai migration giữ nguyên kết quả. Khôi phục backup vào DB riêng tái lập trạng thái trước nâng cấp cho cả hai tenant.
 
 Profile `wms-pilot-fresh-pg18` vẫn ghim revision baseline cũ. Ops cần xác nhận đường migration cho DB đích trước khi áp ứng viên.
+
+### Lượt nâng cấp `098`–`102` trên ứng viên `7b3d499`
+
+Phục hồi riêng từng backup tổng hợp TP-009 trên PostgreSQL 18.4, chạy lần lượt năm migration bằng `psql` với `ON_ERROR_STOP=1` rồi chạy lại cả chuỗi. Mỗi tenant giữ nguyên dữ liệu cũ trong 79 bảng và trạng thái 63 sequence. Chín bảng mới rỗng ngay sau nâng cấp. Các cột, mặc định, ràng buộc và chỉ mục trong phạm vi migration khớp snapshot cài mới. Hai CHECK cũ của loại đơn bán và trạng thái phiếu chuyển kho giữ nguyên định nghĩa trên từng bản nâng cấp.
+
+Phục hồi lại backup vào hai DB riêng tái lập dữ liệu và sequence trước nâng cấp. Manifest khớp snapshot và 95 migration. Một ca bổ sung trên bản sao Alpha xác nhận phiếu đã duyệt trước migration `100` giữ chế độ `legacy`, phiếu mới mặc định `partial`, và áp lại migration giữ nguyên cả hai. Các cluster thử đã dừng. Bằng chứng cục bộ nằm tại `sentry-wms/outputs/tmp/tp022-098-102/evidence.json` và `legacy-transfer-evidence.json` cùng thư mục.
 
 ## TP-011 · Kiểm tra gói WMS Kho trên Alpha/Beta
 
