@@ -1,0 +1,3 @@
+trip_number,warehouse_code,so_number,planned_packages,attempt_no,delivered_at,delivered_packages,pod_reference,exception_reason,recorded_by
+DT-DEMO-01,WH-01,SO-DEMO-01,10,1,2026-12-18T09:15:00+07:00,8,POD-DEMO-01,"Điểm giao chỉ nhận được 8 kiện, hẹn giao bù 2 kiện",ops-demo
+DT-DEMO-01,WH-01,SO-DEMO-01,10,2,2026-12-18T14:30:00+07:00,2,POD-DEMO-02,,ops-demo

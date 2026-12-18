@@ -1,0 +1,3 @@
+rate_card_code,customer_code,carrier_name,origin_warehouse_code,route_code,effective_from,effective_to,charge_code,unit,receivable_vnd,payable_vnd,condition
+RATE-DEMO-01,CUST-DEMO,Nha van tai mau,WH-01,ROUTE-DEMO,2026-12-01,2026-12-31,BASE,package,12000,8000,Tính theo số kiện giao thành công
+RATE-DEMO-01,CUST-DEMO,Nha van tai mau,WH-01,ROUTE-DEMO,2026-12-01,2026-12-31,EXTRA_DELIVERY,trip,5000,2000,Tính một lần khi chuyến giao bù có chứng từ và phụ phí được duyệt
