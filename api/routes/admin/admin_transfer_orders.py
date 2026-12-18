@@ -310,7 +310,7 @@ def get_transfer_order(to_id):
 def _lock_order(to_id, *, destination=False):
     header = g.db.execute(text("""
         SELECT to_id, to_number, status, source_warehouse_id, destination_warehouse_id,
-               receipt_mode, dispatched_at FROM transfer_orders WHERE to_id = :tid FOR UPDATE
+               receipt_mode, dispatched_at, external_id FROM transfer_orders WHERE to_id = :tid FOR UPDATE
     """), {"tid": to_id}).first()
     if not header:
         return None, (jsonify({"error": "Transfer order not found"}), 404)
@@ -1448,6 +1448,9 @@ def dispatch_transfer_order(to_id):
                  {"tid": to_id})
     write_audit_log(g.db, ACTION_TO_DISPATCHED, "TO", to_id, g.current_user["username"],
                     header.source_warehouse_id, {"to_number": header.to_number, "lines": movements})
+    receipts.publish(g.db, header, "dispatched", [
+        receipts.event_line(line, dispatched_qty=line.approved_qty) for line in lines if line.approved_qty
+    ])
     g.db.commit()
     return jsonify({"status": header.status})
 

@@ -3,6 +3,9 @@ import uuid
 
 import pytest
 
+from _polling_helpers import insert_token, poll
+from services import transfer_receipts
+from services.events_schema_registry import get_validator
 from tests.test_to_submit_approve_reject import (
     _ensure_dest_staging_bin, _login, _query, _seed_user, _set_inventory,
 )
@@ -23,6 +26,17 @@ def stock():
           FROM inventory JOIN bins USING (bin_id, warehouse_id)
          WHERE item_id=1 GROUP BY warehouse_id, bin_type ORDER BY warehouse_id, bin_type
     """)
+
+
+M22_EVENTS = ["inventorytransfer.dispatched", "inventorytransfer.received", "inventorytransfer.closed"]
+
+
+def transfer_events():
+    return _query("""
+        SELECT event_type, event_version, aggregate_type, aggregate_id, aggregate_external_id::text,
+               warehouse_id, source_txn_id, payload
+          FROM integration_events WHERE event_type = ANY(%s) ORDER BY event_id
+    """, (M22_EVENTS + ["inventorytransfer.completed"],))
 
 
 def delivery(lid, good=0, damaged=0, extra=0, close=False):
@@ -71,7 +85,8 @@ def approved(client, admin, picked=5):
     return path, lid, source, dest
 
 
-def test_dispatch_partial_replay_and_close(client, auth_headers):
+def test_dispatch_partial_replay_and_close(client, auth_headers, monkeypatch):
+    monkeypatch.setenv("SENTRY_VALIDATE_EVENT_SCHEMAS", "1")
     path, lid, src, dst = approved(client, auth_headers, picked=3)
     def get():
         return client.get(path, headers=dst).get_json()
@@ -104,6 +119,41 @@ def test_dispatch_partial_replay_and_close(client, auth_headers):
     assert post(one).get_json() == {"status": "APPROVED"}
     assert get()["transfer_order"]["receipt_phase"] == "closed"
     assert stock() == [(1, "Pickable", 5, 0), (2, "Staging", 3, 0)]
+    events = transfer_events()
+    assert [event[0] for event in events] == [M22_EVENTS[0], M22_EVENTS[1], M22_EVENTS[1], M22_EVENTS[2]]
+    external_id, = _query("SELECT external_id::text FROM transfer_orders WHERE to_id=%s", (info["to_id"],))[0]
+    item_external_id, = _query("SELECT external_id::text FROM items WHERE item_id=1")[0]
+    assert len({event[6] for event in events}) == 4
+    for kind, version, aggregate_type, aggregate_id, external, warehouse, _, payload in events:
+        assert (version, aggregate_type, aggregate_id, external, warehouse) == (
+            1, "inventory_transfer", info["to_id"], external_id, 2,
+        )
+        assert (payload["from_warehouse_id"], payload["to_warehouse_id"]) == (1, 2)
+        assert payload["occurred_at"].endswith("Z")
+        get_validator(kind, version).validate(payload)
+    identity = {"to_line_id": lid, "item_external_id": item_external_id}
+    assert events[0][-1]["lines"] == [{**identity, "dispatched_qty": 3}]
+    assert [event[-1]["lines"] for event in events[1:3]] == [
+        [{**identity, "good_qty": qty, "damaged_qty": 0, "excess_qty": 0, "short_qty": 0}] for qty in (1, 2)
+    ]
+    assert [event[-1]["receipt_id"] for event in events[1:3]] == [
+        row[0] for row in _query("SELECT receipt_id FROM transfer_receipts ORDER BY receipt_id")
+    ]
+    assert events[-1][-1]["lines"] == [{
+        **identity, "dispatched_qty": 3, "received_good_qty": 3, "received_damaged_qty": 0,
+        "written_off_qty": 0, "accepted_excess_qty": 0,
+    }]
+    _query("UPDATE integration_events SET visible_at=now()-interval '5 seconds'")
+    for scoped_warehouse, scoped_types, expected in (
+        (2, M22_EVENTS, [event[0] for event in events]),
+        (1, M22_EVENTS, []),
+        (2, ["inventorytransfer.completed"], []),
+    ):
+        token = str(uuid.uuid4())
+        insert_token(token, warehouse_ids=[scoped_warehouse], event_types=scoped_types)
+        response = poll(client, token, after=0)
+        assert response.status_code == 200
+        assert [event["event_type"] for event in response.get_json()["events"]] == expected
     assert _query("SELECT action_type, count(*) FROM audit_log WHERE entity_type='TO' AND entity_id=%s "
                   "GROUP BY action_type ORDER BY action_type", (info["to_id"],)) == [
                       ("TO_CLOSED", 1), ("TO_CREATED", 1), ("TO_DISPATCHED", 1),
@@ -139,6 +189,7 @@ def test_damage_excess_rollback_and_separation(client, auth_headers, decision, e
     body = delivery(lid, good=4, damaged=1, extra=2)
     assert client.post(path + "/receive", headers=claimant, json=body).status_code == 409
     assert stock() == [(1, "Pickable", 3, 0)]
+    assert [event[0] for event in transfer_events()] == [M22_EVENTS[0]]
     _query("""INSERT INTO bins (zone_id, warehouse_id, bin_code, bin_barcode, bin_type, external_id)
               SELECT zone_id, 2, 'QA-Q', 'QA-Q', 'Quarantine', gen_random_uuid()
                 FROM bins WHERE warehouse_id=2 LIMIT 1""")
@@ -161,6 +212,11 @@ def test_damage_excess_rollback_and_separation(client, auth_headers, decision, e
         assert client.post(url, headers=manager, json=data).get_json()["status"] == ("CLOSED" if i else "APPROVED")
         assert client.post(url, headers=manager, json=data).status_code == 409
     assert stock() == [(1, "Pickable", 3, 0), (2, "Quarantine", 1, 0), (2, "Staging", 4 + extra, 0)]
+    events = transfer_events()
+    assert [event[0] for event in events] == M22_EVENTS
+    received, closed = [event[-1]["lines"][0] for event in events[1:]]
+    assert (received["damaged_qty"], received["excess_qty"]) == (1, 2)
+    assert (closed["dispatched_qty"], closed["received_damaged_qty"], closed["accepted_excess_qty"]) == (5, 1, extra)
 
 
 @pytest.mark.parametrize("decision", ["write_off", "keep_waiting"])
@@ -185,6 +241,12 @@ def test_short_final_count(client, auth_headers, decision):
     assert result.get_json()["status"] == "CLOSED"
     assert client.get(path, headers=dst).get_json()["lines"][0]["remaining_qty"] == 0
     assert stock()[-1] == (2, "Staging", 2 if decision == "write_off" else 5, 0)
+    events = transfer_events()
+    assert [event[0] for event in events] == (
+        [M22_EVENTS[0]] + [M22_EVENTS[1]] * (2 if decision == "write_off" else 3) + [M22_EVENTS[2]]
+    )
+    assert events[2][-1]["lines"][0]["short_qty"] == 3
+    assert events[-1][-1]["lines"][0]["written_off_qty"] == (3 if decision == "write_off" else 0)
 
 
 def test_underfunded_dispatch_is_atomic(client, auth_headers):
@@ -196,6 +258,28 @@ def test_underfunded_dispatch_is_atomic(client, auth_headers):
     assert detail["transfer_order"]["receipt_phase"] == "awaiting_dispatch"
     assert detail["lines"][0]["remaining_qty"] == 0
     assert not _query("SELECT 1 FROM audit_log WHERE action_type='TO_DISPATCHED'")
+    assert not transfer_events()
+
+
+def test_receipt_and_outbox_roll_back_together(client, auth_headers, monkeypatch):
+    path, lid, src, dst = approved(client, auth_headers, picked=3)
+    assert client.post(path + "/dispatch", headers=src, json={}).status_code == 200
+    body = delivery(lid, good=3)
+    publish = transfer_receipts.publish
+
+    def fail_closure(db, header, milestone, lines, **kwargs):
+        publish(db, header, milestone, lines, **kwargs)
+        if milestone == "closed":
+            raise transfer_receipts.ReceiptError("test_rollback")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transfer_receipts, "publish", fail_closure)
+        assert client.post(path + "/receive", headers=dst, json=body).status_code == 409
+    assert stock() == [(1, "Pickable", 5, 0)]
+    assert [event[0] for event in transfer_events()] == [M22_EVENTS[0]]
+    assert not _query("SELECT 1 FROM transfer_receipts")
+    assert client.post(path + "/receive", headers=dst, json=body).get_json() == {"status": "CLOSED"}
+    assert [event[0] for event in transfer_events()] == M22_EVENTS
 
 
 def test_in_progress_legacy_approval_moves_only_new_delta(client, auth_headers):

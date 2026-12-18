@@ -1,6 +1,8 @@
 """Destination ledger. Callers hold a FOR UPDATE lock on the transfer header."""
 import json
-from uuid import UUID
+from collections import Counter
+from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlalchemy import text
@@ -8,6 +10,7 @@ from sqlalchemy.exc import DataError
 
 from constants import ACTION_TO_CLOSED, ACTION_TO_RECEIVED, ACTION_TO_RESOLVED
 from services.audit_service import write_audit_log
+from services.events_service import emit_event
 from services.inventory_service import add_inventory
 
 
@@ -47,9 +50,35 @@ class ReceiptError(Exception):
 
 def lock_lines(db, to_id):
     return db.execute(text("""
-        SELECT to_line_id, item_id, approved_qty FROM transfer_order_lines
-         WHERE to_id = :tid ORDER BY item_id, to_line_id FOR UPDATE
+        SELECT l.to_line_id, l.item_id, l.approved_qty, i.external_id AS item_external_id
+          FROM transfer_order_lines l JOIN items i USING (item_id)
+         WHERE l.to_id = :tid ORDER BY l.item_id, l.to_line_id FOR UPDATE OF l
     """), {"tid": to_id}).fetchall()
+
+
+def event_line(line, **quantities):
+    return {"to_line_id": line.to_line_id, "item_external_id": str(line.item_external_id), **quantities}
+
+
+def publish(db, header, milestone, lines, *, receipt_id=None):
+    event_type = f"inventorytransfer.{milestone}"
+    operation = f"{header.external_id}/{event_type}"
+    payload = {
+        "to_number": header.to_number,
+        "from_warehouse_id": header.source_warehouse_id,
+        "to_warehouse_id": header.destination_warehouse_id,
+        "occurred_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "lines": lines,
+    }
+    if receipt_id is not None:
+        operation = f"{operation}/{receipt_id}"
+        payload["receipt_id"] = receipt_id
+    emit_event(
+        db, event_type=event_type, event_version=1, aggregate_type="inventory_transfer",
+        aggregate_id=header.to_id, aggregate_external_id=header.external_id,
+        warehouse_id=header.destination_warehouse_id,
+        source_txn_id=uuid5(NAMESPACE_URL, f"urn:tp-flow:transfer-order:{operation}"), payload=payload,
+    )
 
 
 def progress(db, header, lines):
@@ -110,6 +139,22 @@ def _finish(db, header, lines, user, action, details):
     if closed:
         write_audit_log(**audit, action_type=ACTION_TO_CLOSED,
                         details={"to_number": header.to_number, "destination_receipt": True})
+        written_off = Counter()
+        accepted_excess = Counter()
+        for exception in exceptions:
+            if exception.resolution == "write_off":
+                written_off[exception.to_line_id] += exception.quantity
+            elif exception.resolution == "accept_extra":
+                accepted_excess[exception.to_line_id] += exception.quantity
+        publish(db, header, "closed", [
+            event_line(
+                line, dispatched_qty=line.approved_qty,
+                received_good_qty=totals[line.to_line_id]["received_good_qty"],
+                received_damaged_qty=totals[line.to_line_id]["received_damaged_qty"],
+                written_off_qty=written_off[line.to_line_id],
+                accepted_excess_qty=accepted_excess[line.to_line_id],
+            ) for line in lines
+        ])
     return status
 
 
@@ -141,6 +186,7 @@ def receive(db, header, user, body):
         VALUES (:tid, :key, :uid, CAST(:payload AS jsonb), 'APPROVED') RETURNING receipt_id
     """), {**params, "uid": user["user_id"], "payload": json.dumps(payload)}).scalar_one()
     movements = []
+    event_lines = []
     for line in lines:
         lid = line.to_line_id
         entry = entries.get(lid) or ReceiptLine(to_line_id=lid)
@@ -168,8 +214,10 @@ def receive(db, header, user, body):
                 """), {**values, "kind": kind, "qty": qty}).scalar_one()
                 movement["exceptions"].append({"exception_id": eid, "kind": kind, "quantity": qty})
         movements.append(movement)
+        event_lines.append(event_line(line, good_qty=good, damaged_qty=damaged, excess_qty=excess, short_qty=short))
     if not movements:
         raise ReceiptError("empty_receipt", 422)
+    publish(db, header, "received", event_lines, receipt_id=receipt_id)
     status = _finish(db, header, lines, user, ACTION_TO_RECEIVED,
                      {"receipt_key": key, "close_short": body.close_short, "lines": movements})
     db.execute(text("UPDATE transfer_receipts SET result_status = :status WHERE receipt_id = :rid"),

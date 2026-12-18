@@ -43,6 +43,9 @@ V150_CATALOG: Tuple[Tuple[str, int, str], ...] = (
     # event does not -- and inventoryadjusted.completed rides alongside it
     # on the cycle-count branch with the canonical adjustment shape.
     ("inventorytransfer.completed", 1, "inventory_transfer"),
+    ("inventorytransfer.dispatched", 1, "inventory_transfer"),
+    ("inventorytransfer.received", 1, "inventory_transfer"),
+    ("inventorytransfer.closed", 1, "inventory_transfer"),
     ("inventoryadjusted.completed", 1, "inventory_adjustment"),
     ("expiry.expired", 1, "inventory_adjustment"),
     ("expiry.disposed", 1, "inventory_adjustment"),

@@ -112,9 +112,9 @@ Admin opens the TO detail and clicks **Approve** on a pending submission row.
 
 Orders created after migration `100` default to `receipt_mode=partial`. Approval keeps the stock reserved until dispatch. Dispatch deducts the approved quantity at the source. Each destination receipt puts good stock into Staging and damaged stock into Quarantine. Surplus enters Staging only after acceptance. A transfer closes when every shipped unit has been received or written off and every exception has a decision. The current API records these operations in the audit log.
 
-### Proposed event contract for partial transfers
+### Event contract for partial transfers
 
-The three version 1 event types below are proposed and are pending implementation. Existing `inventorytransfer.completed/1` subscribers continue to receive the same events for bin moves and legacy approvals. Partial transfers use distinct types, with no historical backfill when publishing is enabled.
+The three version 1 event types below cover partial transfers. Existing `inventorytransfer.completed/1` subscribers continue to receive the same events for bin moves and legacy approvals. Publishing starts with new operations after deployment, without historical backfill.
 
 | Event type | When to publish | Line quantities and references |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ Use `aggregate_type=inventory_transfer`, `aggregate_id=to_id` and the transfer o
 
 Write each outbox row in the same transaction as the stock and order changes. Use a stable server-generated `source_txn_id` derived from the transfer and event type for dispatch and closure, and from the transfer and persisted `receipt_id` for a receipt. Publish no rows for failed operations or successful replays. If one receipt also closes the order, append its receipt event before its closure event in the same transaction. Consumers dedupe by tenant and envelope `event_id`. Reuse the existing [webhook delivery contract](api/webhooks.md#dedupe-contract) and polling cursor.
 
-Acceptance cases for implementation include dispatch of 3, receipts of 2 then 1, and exactly one closure. A shortage write-off can close the transfer without a new receipt. Accepted surplus increases `accepted_excess_qty` while `dispatched_qty` stays fixed. Replayed receipts, conflicting or concurrent requests, and rollbacks must leave the outbox consistent with committed business records. Before rollout, confirm event subscriptions and warehouse filters with the external consumers.
+For a full lifecycle feed, select the three types explicitly in `event_types` and put the destination warehouse IDs in `warehouse_ids` on the token or webhook subscription. For a final reconciliation feed, select `inventorytransfer.closed` with the same warehouse scope. Use the transfer UUID in `aggregate_external_id_allowlist` if a webhook should receive only selected transfers. A webhook with no event type filter can also receive the new types within its existing warehouse scope.
 
 ## Admin rejection
 
