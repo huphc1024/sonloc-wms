@@ -92,7 +92,7 @@ Picker opens the TO and clicks **Submit** (mobile or admin UI). The handler:
 
 A TO can have multiple approval rows when picking spans several batches; each batch is approved or rejected independently.
 
-## Admin approval
+## Admin approval for legacy transfers
 
 Admin opens the TO detail and clicks **Approve** on a pending submission row.
 
@@ -103,10 +103,30 @@ Admin opens the TO detail and clicks **Approve** on a pending submission row.
   - Destination: `inventory.quantity_on_hand += snapshot_qty` at the destination warehouse's first **Staging** bin (INSERTs an inventory row when missing).
 - The approval row flips to APPROVED with `approved_at` + `approved_by`.
 - When all lines are APPROVED with `approved_qty == picked_qty` (or SHORT_CLOSED) and no PENDING approvals remain, the header waits in APPROVED for destination receipt.
-- After counting the full transfer at Staging, an operator with access to the destination and the Transfer Orders page uses **Confirm full receipt** in Admin. `POST /api/admin/transfer-orders/<to_id>/receive` closes the order and records who confirmed it at the destination. Repeating the request leaves inventory and the audit log unchanged. Partial and discrepant receipts need a separate workflow.
-- An `inventorytransfer.completed/1` event lands in the `integration_events` outbox so external consumers can react.
+- After counting the full transfer at Staging, an operator with access to the destination and the Transfer Orders page uses **Confirm full receipt** in Admin. `POST /api/admin/transfer-orders/<to_id>/receive` closes the order and records who confirmed it at the destination. Repeating the request leaves inventory and the audit log unchanged.
+- Approval writes `inventorytransfer.completed/1` to the `integration_events` outbox once per approved snapshot. Destination confirmation closes the order without publishing a second event.
 
 **Required setup at the destination warehouse**: at least one bin with `bin_type='Staging'`. Approve returns 409 `no_destination_staging_bin` otherwise.
+
+## Partial receipt and integration events
+
+Orders created after migration `100` default to `receipt_mode=partial`. Approval keeps the stock reserved until dispatch. Dispatch deducts the approved quantity at the source. Each destination receipt puts good stock into Staging and damaged stock into Quarantine. Surplus enters Staging only after acceptance. A transfer closes when every shipped unit has been received or written off and every exception has a decision. The current API records these operations in the audit log.
+
+### Proposed event contract for partial transfers
+
+The three version 1 event types below are proposed and are pending implementation. Existing `inventorytransfer.completed/1` subscribers continue to receive the same events for bin moves and legacy approvals. Partial transfers use distinct types, with no historical backfill when publishing is enabled.
+
+| Event type | When to publish | Line quantities and references |
+| --- | --- | --- |
+| `inventorytransfer.dispatched` | Once when the source commits dispatch. | Include each dispatched line and its `dispatched_qty`. |
+| `inventorytransfer.received` | Once for each committed destination receipt, including a receipt that also closes the transfer. | Include server `receipt_id` and each affected line's `good_qty`, `damaged_qty`, `excess_qty` and newly reported `short_qty`. `excess_qty` is a report awaiting a decision. |
+| `inventorytransfer.closed` | Once on the transition to `CLOSED`, whether triggered by a receipt or an exception decision. | Include final per-line `dispatched_qty`, `received_good_qty`, `received_damaged_qty`, `written_off_qty` and `accepted_excess_qty`. This is a cumulative summary for reconciliation. |
+
+Use `aggregate_type=inventory_transfer`, `aggregate_id=to_id` and the transfer order's canonical `external_id` as `aggregate_external_id` for these three types. Set the envelope `warehouse_id` to the destination for all three types so a destination-scoped subscription receives the full lifecycle. Include `to_number`, `from_warehouse_id`, `to_warehouse_id`, `occurred_at` (UTC) and `lines` in each payload. Each line uses `to_line_id` and the canonical `item_external_id`. Quantities are whole units. At closure, `dispatched_qty = received_good_qty + received_damaged_qty + written_off_qty` per line. Track accepted surplus separately from shipped units. Consumers reconciling a completed transfer use the closure summary as final totals, without adding previously processed receipt deltas again.
+
+Write each outbox row in the same transaction as the stock and order changes. Use a stable server-generated `source_txn_id` derived from the transfer and event type for dispatch and closure, and from the transfer and persisted `receipt_id` for a receipt. Publish no rows for failed operations or successful replays. If one receipt also closes the order, append its receipt event before its closure event in the same transaction. Consumers dedupe by tenant and envelope `event_id`. Reuse the existing [webhook delivery contract](api/webhooks.md#dedupe-contract) and polling cursor.
+
+Acceptance cases for implementation include dispatch of 3, receipts of 2 then 1, and exactly one closure. A shortage write-off can close the transfer without a new receipt. Accepted surplus increases `accepted_excess_qty` while `dispatched_qty` stays fixed. Replayed receipts, conflicting or concurrent requests, and rollbacks must leave the outbox consistent with committed business records. Before rollout, confirm event subscriptions and warehouse filters with the external consumers.
 
 ## Admin rejection
 
