@@ -145,6 +145,7 @@ def create_app():
             "ProxyFix inactive: not trusting proxy headers (TRUST_PROXY not set)"
         )
     app.config["PROXY_FIX_ACTIVE"] = proxy_fix_active
+    app.config["WMS_DELIVERY_TRIPS_ENABLED"] = os.getenv("WMS_DELIVERY_TRIPS_ENABLED") == "1"
 
     # Config
     app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB request body limit

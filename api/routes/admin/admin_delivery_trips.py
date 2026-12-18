@@ -1,0 +1,246 @@
+"""Tenant pilot for delivery trips, package attempts and final freight figures."""
+import csv
+from datetime import date, datetime, time, timedelta
+from functools import wraps
+import io
+from zoneinfo import ZoneInfo
+
+from flask import current_app, g, jsonify, request, Response
+from pydantic import ValidationError
+from sqlalchemy import text
+
+from constants import ROLE_ADMIN
+from middleware.auth_middleware import check_warehouse_access, require_auth, warehouse_scope_clause
+from middleware.db import with_db
+from routes.admin import admin_bp
+from schemas.delivery_trips import CreateTrip, Delivery, Input, Settlement
+from services.delivery_trips import apply_action, DESTINATION, ELIGIBLE, TripError
+
+
+PREFIX = "/delivery-trips"
+PUBLIC = """t.trip_id, t.trip_number, t.warehouse_id, w.warehouse_code,
+            t.carrier_name, t.vehicle_plate, t.status, t.created_at"""
+FREIGHT = """t.declared_receivable_vnd, t.declared_payable_vnd, t.final_receivable_vnd,
+             t.final_payable_vnd, t.settlement_reason, t.settled_at, t.settled_by"""
+TOTALS = """(SELECT sum(planned_packages) FROM delivery_stops WHERE trip_id=t.trip_id) AS planned_packages,
+            (SELECT sum(delivered_packages) FROM delivery_stops WHERE trip_id=t.trip_id) AS delivered_packages"""
+
+
+def _enabled():
+    return current_app.config.get("WMS_DELIVERY_TRIPS_ENABLED", False)
+
+
+def _can(page):
+    return g.current_user["role"] == ROLE_ADMIN or page in (g.current_user["allowed_pages"] or [])
+
+
+@admin_bp.get(PREFIX + "/access")
+@require_auth
+def delivery_access():
+    allowed = _enabled() and _can("delivery-trips")
+    return jsonify(allowed=allowed, can_settle=allowed and _can("billing"))
+
+
+def _business(*, billing=False):
+    def decorator(view):
+        @wraps(view)
+        @require_auth
+        @with_db
+        def wrapper(*args, **kwargs):
+            if not _enabled():
+                return jsonify(error="not_found"), 404
+            if not _can("delivery-trips") or (billing and not _can("billing")):
+                return jsonify(error="Permission denied"), 403
+            try:
+                result = view(*args, **kwargs)
+            except TripError as exc:
+                return jsonify(error=str(exc)), exc.status
+            except ValidationError:
+                return jsonify(error="validation_error"), 400
+            if request.method == "POST":
+                g.db.commit()
+            response = current_app.make_response(result)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return wrapper
+    return decorator
+
+
+def _scope(warehouse_id):
+    if not check_warehouse_access(warehouse_id)[0]:
+        raise TripError("Access denied for this warehouse", 403)
+
+
+def _trip_scope(trip_id, *, read=False):
+    sql = "SELECT warehouse_id FROM delivery_trips WHERE trip_id=:trip"
+    if read:
+        sql += " FOR SHARE"  # Writers lock the same trip before changing its stops.
+    warehouse = g.db.execute(text(sql), {"trip": trip_id}).scalar()
+    if warehouse is None:
+        raise TripError("trip_not_found", 404)
+    _scope(warehouse)
+
+
+def _body(schema):
+    return schema.model_validate(request.get_json(silent=True)).model_dump()
+
+
+def _search():
+    q = request.args.get("q", "").strip()
+    if "\x00" in q:
+        raise TripError("invalid_search", 400)
+    return "%" + q + "%"
+
+
+@admin_bp.get(PREFIX + "/warehouses")
+@_business()
+def trip_warehouses():
+    scope, args = warehouse_scope_clause()
+    rows = g.db.execute(text(f"""
+        SELECT warehouse_id, warehouse_code, warehouse_name FROM warehouses
+        WHERE is_active {scope} ORDER BY warehouse_code
+    """), args).mappings()
+    return jsonify(warehouses=[dict(row) for row in rows])
+
+
+@admin_bp.get(PREFIX + "/eligible-orders")
+@_business()
+def trip_orders():
+    warehouse = request.args.get("warehouse_id", type=int)
+    if not warehouse or not 0 < warehouse <= 2**31 - 1:
+        raise TripError("warehouse_required", 400)
+    _scope(warehouse)
+    rows = g.db.execute(text(f"""
+        SELECT so.so_id, so.so_number, so.customer_name, {DESTINATION}
+        FROM sales_orders so JOIN warehouses w USING (warehouse_id)
+        WHERE w.is_active AND so.warehouse_id=:wid AND {ELIGIBLE}
+          AND (so.so_number ILIKE :q OR so.customer_name ILIKE :q)
+          AND NOT EXISTS (SELECT 1 FROM delivery_stops s WHERE s.so_id=so.so_id)
+        ORDER BY so.shipped_at DESC NULLS LAST, so.so_id DESC LIMIT 50
+    """), {"wid": warehouse, "q": _search()}).mappings()
+    return jsonify(orders=[dict(row) for row in rows])
+
+
+def _serialize(row):
+    return {key: val.isoformat() if isinstance(val, datetime) else val for key, val in row.items()}
+
+
+@admin_bp.get(PREFIX, strict_slashes=False)
+@_business()
+def list_delivery_trips():
+    page = request.args.get("page", 1, type=int)
+    per_page = request.args.get("per_page", 25, type=int)
+    status = request.args.get("status") or None
+    if not 1 <= page <= 2**31 - 1 or not 1 <= per_page <= 100 or status not in (
+        None, "draft", "dispatched", "delivered", "settled"
+    ):
+        raise TripError("invalid_filter", 400)
+    scope, args = warehouse_scope_clause("t.warehouse_id")
+    args.update(q=_search(), status=status, size=per_page, offset=(page - 1) * per_page)
+    source = f"""
+        FROM delivery_trips t JOIN warehouses w USING (warehouse_id)
+        WHERE (:status IS NULL OR t.status=:status) {scope}
+          AND (t.trip_number ILIKE :q OR t.carrier_name ILIKE :q OR t.vehicle_plate ILIKE :q
+               OR EXISTS (SELECT 1 FROM delivery_stops s WHERE s.trip_id=t.trip_id AND s.so_number ILIKE :q))
+    """
+    total = g.db.execute(text("SELECT count(*) " + source), args).scalar_one()
+    rows = g.db.execute(text(f"""
+        SELECT {PUBLIC}, {TOTALS} {source} ORDER BY t.trip_id DESC LIMIT :size OFFSET :offset
+    """), args).mappings()
+    return jsonify(trips=[_serialize(row) for row in rows], total=total, page=page, per_page=per_page)
+
+
+@admin_bp.get(PREFIX + "/<int:trip_id>")
+@_business()
+def delivery_detail(trip_id):
+    _trip_scope(trip_id, read=True)
+    prices = ", " + FREIGHT if _can("billing") else ""
+    args = {"trip": trip_id}
+    trip = g.db.execute(text(f"""
+        SELECT {PUBLIC}, {TOTALS} {prices} FROM delivery_trips t JOIN warehouses w USING (warehouse_id)
+        WHERE t.trip_id=:trip
+    """), args).mappings().one()
+    stops = g.db.execute(text("""
+        SELECT s.stop_id, s.so_id, s.so_number, s.delivery_address, s.planned_packages, s.delivered_packages,
+            COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'delivered_packages', a.delivered_packages, 'pod_reference', a.pod_reference,
+                    'exception_reason', a.exception_reason, 'created_at', a.created_at,
+                    'recorded_by', a.recorded_by) ORDER BY a.attempt_id)
+                FROM delivery_attempts a WHERE a.stop_id=s.stop_id), '[]'::jsonb) AS attempts
+        FROM delivery_stops s WHERE s.trip_id=:trip ORDER BY s.stop_id
+    """), args).mappings()
+    return jsonify(trip=_serialize(trip), stops=[dict(row) for row in stops],
+                   can_dispatch=trip["status"] == "draft",
+                   can_record_delivery=trip["status"] == "dispatched",
+                   can_settle=_can("billing") and trip["status"] == "delivered")
+
+
+@admin_bp.post(PREFIX, strict_slashes=False)
+@_business()
+def create_delivery_trip():
+    data = _body(CreateTrip)
+    _scope(data["warehouse_id"])
+    if data["declared_receivable_vnd"] is not None and not _can("billing"):
+        raise TripError("Permission denied", 403)
+    return jsonify(apply_action(g.db, g.current_user, "create", data)), 201
+
+
+@admin_bp.post(PREFIX + "/<int:trip_id>/dispatch")
+@_business()
+def dispatch_delivery_trip(trip_id):
+    _trip_scope(trip_id)
+    return jsonify(apply_action(g.db, g.current_user, "dispatch", _body(Input), trip_id))
+
+
+@admin_bp.post(PREFIX + "/<int:trip_id>/stops/<int:stop_id>/deliveries")
+@_business()
+def record_delivery(trip_id, stop_id):
+    _trip_scope(trip_id)
+    return jsonify(apply_action(g.db, g.current_user, "deliver", _body(Delivery), trip_id, stop_id))
+
+
+@admin_bp.post(PREFIX + "/<int:trip_id>/settle")
+@_business(billing=True)
+def settle_delivery_trip(trip_id):
+    _trip_scope(trip_id)
+    return jsonify(apply_action(g.db, g.current_user, "settle", _body(Settlement), trip_id))
+
+
+def _csv_value(value):
+    if isinstance(value, str) and (value.startswith(("\t", "\r", "\n")) or
+                                   value.lstrip(" \t\n\r\v\f\ufeff").lstrip().startswith(("=", "+", "-", "@"))):
+        return "'" + value
+    return value
+
+
+@admin_bp.get(PREFIX + "/settlements.csv")
+@_business(billing=True)
+def export_trip_settlements():
+    zone = ZoneInfo("Asia/Ho_Chi_Minh")
+    scope, args = warehouse_scope_clause("t.warehouse_id")
+    try:
+        for key in ("from", "to"):
+            raw = request.args.get("date_" + key)
+            if raw:
+                day = date.fromisoformat(raw) + timedelta(days=int(key == "to"))
+                args[key] = datetime.combine(day, time.min, zone)
+        if "from" in args and "to" in args and args["from"] >= args["to"]:
+            raise ValueError
+    except (ValueError, OverflowError):
+        raise TripError("invalid_date_range", 400)
+    if "from" in args:
+        scope += " AND t.settled_at >= :from"
+    if "to" in args:
+        scope += " AND t.settled_at < :to"
+    rows = g.db.execute(text(f"""
+        SELECT t.trip_number, w.warehouse_code, t.carrier_name, t.vehicle_plate, {FREIGHT}
+        FROM delivery_trips t JOIN warehouses w USING (warehouse_id)
+        WHERE t.status='settled' {scope} ORDER BY t.settled_at, t.trip_id
+    """), args)
+    output = io.StringIO()
+    writer = csv.writer(output, quoting=csv.QUOTE_ALL)
+    writer.writerow(rows.keys())
+    for row in rows:
+        writer.writerow(v.astimezone(zone).isoformat() if isinstance(v, datetime) else _csv_value(v) for v in row)
+    return Response("\ufeff" + output.getvalue(), content_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=settlements.csv"})

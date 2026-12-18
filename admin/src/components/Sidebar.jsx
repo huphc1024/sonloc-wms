@@ -41,6 +41,7 @@ const NAV = [
       { to: '/picking-tickets', labelKey: 'nav.pickingTickets', pageKey: 'picking-tickets' },
       { to: '/returns', labelKey: 'nav.returns', pageKey: 'sales-orders' },
       { to: '/picking-batches', labelKey: 'nav.pickingBatches', pageKey: 'picking-batches' },
+      { to: '/delivery-trips', labelKey: 'nav.deliveryTrips', pageKey: 'delivery-trips' },
     ],
   },
   {
@@ -109,7 +110,7 @@ function canSeeNavItem(user, item) {
   return true;
 }
 
-export default function Sidebar() {
+export default function Sidebar({ deliveryTripAccess } = {}) {
   const location = useLocation();
   const { user } = useAuth();
   const { warehouseId } = useWarehouse();
@@ -182,9 +183,10 @@ export default function Sidebar() {
       }))
   ).map((group) => ({
     ...group,
-    items: group.items.filter((item) => item.operatorOnly
-      ? user && subscriptionOperator === user
-      : canSeeNavItem(user, item)),
+    items: group.items.filter((item) => {
+      if (item.pageKey === 'delivery-trips' && !deliveryTripAccess?.allowed) return false;
+      return item.operatorOnly ? user && subscriptionOperator === user : canSeeNavItem(user, item);
+    }),
   })).filter((group) => group.items.length > 0);
 
   // Per-section collapse, persisted so a hidden section stays hidden across

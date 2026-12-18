@@ -5,11 +5,13 @@ import Sidebar from './Sidebar.jsx';
 import Modal from './Modal.jsx';
 import { useAuth } from '../auth.jsx';
 import { useLocale } from '../i18n/locale.jsx';
+import { useDeliveryTripAccess } from '../pages/deliveryTrips/requests.js';
 
 const PERM_POPUP_COOLDOWN_MS = 5000;
 
 export default function Layout() {
   const { user } = useAuth();
+  const deliveryTripAccess = useDeliveryTripAccess(user);
   const { t } = useLocale();
   // Page permissions (mig 061): catch global permission-denied events from
   // api.js and surface a "Permissions Error" modal. Lives on Layout so
@@ -50,9 +52,9 @@ export default function Layout() {
   return (
     <div className={`app-layout${forced ? ' forced-change' : ''}`}>
       <TopBar forced={forced} />
-      {!forced && <Sidebar />}
+      {!forced && <Sidebar deliveryTripAccess={deliveryTripAccess} />}
       <main className="content">
-        <Outlet />
+        <Outlet context={deliveryTripAccess} />
       </main>
       {permError && (
         <Modal

@@ -100,6 +100,7 @@ const PAGE_GROUPS = [
       { key: 'fraud', labelKey: 'nav.fraud' },
       { key: 'picking-tickets', labelKey: 'nav.pickingTickets' },
       { key: 'picking-batches', labelKey: 'nav.pickingBatches' },
+      { key: 'delivery-trips', labelKey: 'nav.deliveryTrips' },
       { key: 'pos-activity', labelKey: 'nav.posActivity' },
     ],
   },

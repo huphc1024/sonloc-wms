@@ -1,0 +1,177 @@
+"""Delivery trip writes. The caller commits one transaction including audit and replay."""
+import hashlib
+import json
+
+from sqlalchemy import text
+
+from services.audit_service import write_audit_log
+
+
+ELIGIBLE = """
+    so.status='SHIPPED' AND so.voided_at IS NULL AND so.refunded_at IS NULL
+    AND so.order_type IN ('sale','replacement','exchange','backorder')
+"""
+DESTINATION = """
+    COALESCE(NULLIF(btrim(so.ship_address), ''),
+             NULLIF(concat_ws(', ', NULLIF(so.shipping_address_line1, ''), NULLIF(so.shipping_address_line2, ''),
+                              NULLIF(so.shipping_address_city, ''), NULLIF(so.shipping_address_state, ''),
+                              NULLIF(so.shipping_address_postal_code, ''), NULLIF(so.shipping_address_country, '')), ''),
+             so.customer_address) AS delivery_address
+"""
+
+
+class TripError(Exception):
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
+
+
+def _lock_orders(db, warehouse_id, ids):
+    # Lock in a consistent order across competing multi-stop trips.
+    rows = db.execute(text(f"""
+        SELECT so.so_id, so.so_number, {DESTINATION}
+        FROM sales_orders so
+        WHERE so.warehouse_id=:wid AND so.so_id = ANY(:ids) AND {ELIGIBLE}
+        ORDER BY so.so_id FOR UPDATE OF so
+    """), {"wid": warehouse_id, "ids": ids}).mappings().all()
+    if len(rows) != len(ids):
+        raise TripError("ineligible_order")
+    return {row["so_id"]: row for row in rows}
+
+
+def _create(db, data, username):
+    if not db.execute(text("""
+        SELECT 1 FROM warehouses WHERE warehouse_id=:warehouse_id AND is_active FOR SHARE
+    """), data).scalar():
+        raise TripError("inactive_warehouse")
+    ids = [s["so_id"] for s in data["stops"]]
+    orders = _lock_orders(db, data["warehouse_id"], ids)
+    # Separate statement after waiting for the SO lock sees the winner's commit.
+    if db.execute(text("SELECT 1 FROM delivery_stops WHERE so_id=ANY(:ids) LIMIT 1"), {"ids": ids}).scalar():
+        raise TripError("order_already_assigned")
+    trip = db.execute(text("""
+        INSERT INTO delivery_trips (warehouse_id, carrier_name, vehicle_plate, created_by,
+                                    declared_receivable_vnd, declared_payable_vnd)
+        VALUES (:warehouse_id, :carrier_name, :vehicle_plate, :username,
+                :declared_receivable_vnd, :declared_payable_vnd)
+        RETURNING trip_id, trip_number, warehouse_id, status
+    """), {**data, "username": username}).mappings().one()
+    db.execute(text("""
+        INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages)
+        VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages)
+    """), [{**orders[s["so_id"]], **s, "trip_id": trip["trip_id"]} for s in data["stops"]])
+    return trip, {"so_ids": ids}
+
+
+def _deliver(db, trip, stop_id, data, username):
+    if trip["status"] != "dispatched":
+        raise TripError("trip_not_dispatched")
+    args = {**data, "trip": trip["trip_id"], "stop": stop_id, "username": username}
+    left = db.execute(text("""
+        SELECT planned_packages - delivered_packages FROM delivery_stops
+        WHERE trip_id=:trip AND stop_id=:stop FOR UPDATE
+    """), args).scalar()
+    if left is None:
+        raise TripError("stop_not_found", 404)
+    qty = data["delivered_packages"]
+    if not left or qty > left:
+        raise TripError("delivery_exceeds_remaining")
+    if qty and not data["pod_reference"]:
+        raise TripError("pod_required", 400)
+    if qty < left and not data["exception_reason"]:
+        raise TripError("exception_reason_required", 400)
+    attempt_id = db.execute(text("""
+        INSERT INTO delivery_attempts (stop_id, delivered_packages, pod_reference, exception_reason, recorded_by)
+        VALUES (:stop, :delivered_packages, :pod_reference, :exception_reason, :username)
+        RETURNING attempt_id
+    """), args).scalar_one()
+    db.execute(text("""
+        UPDATE delivery_stops SET delivered_packages=delivered_packages+:delivered_packages
+        WHERE stop_id=:stop AND trip_id=:trip
+    """), args)
+    db.execute(text("""
+        UPDATE delivery_trips SET status='delivered' WHERE trip_id=:trip AND NOT EXISTS (
+            SELECT 1 FROM delivery_stops WHERE trip_id=:trip AND planned_packages>delivered_packages
+        )
+    """), args)
+    return {"stop_id": stop_id, "attempt_id": attempt_id, "delivered_packages": qty}
+
+
+def _settle(db, trip, data, username):
+    if trip["status"] != "delivered":
+        raise TripError("trip_not_delivered")
+    if trip["declared_receivable_vnd"] is None:
+        if data["declared_receivable_vnd"] is None:
+            raise TripError("declaration_required", 400)
+    else:
+        if data["declared_receivable_vnd"] is not None:
+            raise TripError("declaration_already_recorded")
+        data["declared_receivable_vnd"] = trip["declared_receivable_vnd"]
+        data["declared_payable_vnd"] = trip["declared_payable_vnd"]
+    if (data["declared_receivable_vnd"] != data["final_receivable_vnd"]
+            or data["declared_payable_vnd"] != data["final_payable_vnd"]) and not data["settlement_reason"]:
+        raise TripError("settlement_reason_required", 400)
+    db.execute(text("""
+        UPDATE delivery_trips SET status='settled', settled_at=clock_timestamp(), settled_by=:username,
+            declared_receivable_vnd=:declared_receivable_vnd, declared_payable_vnd=:declared_payable_vnd,
+            final_receivable_vnd=:final_receivable_vnd, final_payable_vnd=:final_payable_vnd,
+            settlement_reason=:settlement_reason WHERE trip_id=:trip
+    """), {**data, "username": username, "trip": trip["trip_id"]})
+
+
+def apply_action(db, user, action, data, trip_id=None, stop_id=None):
+    """Authorize the warehouse before calling. Replays are scoped to actor, endpoint and payload."""
+    username = user["username"]
+    key = data.get("request_id")
+    if key:
+        encoded = json.dumps([user["user_id"], action, trip_id, stop_id, data], sort_keys=True)
+        fingerprint = hashlib.sha256(encoded.encode()).hexdigest()
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 102))"), {"key": key})
+        saved = db.execute(text("""
+            SELECT fingerprint, result FROM delivery_trip_requests WHERE request_id=:key
+        """), {"key": key}).first()
+        if saved:
+            if saved.fingerprint != fingerprint:
+                raise TripError("request_conflict")
+            return saved.result
+
+    details = {}
+    if action == "create":
+        trip, details = _create(db, data, username)
+        trip_id = trip["trip_id"]
+    else:
+        trip = db.execute(text("""
+            SELECT trip_id, trip_number, warehouse_id, status, declared_receivable_vnd, declared_payable_vnd
+            FROM delivery_trips WHERE trip_id=:trip FOR UPDATE
+        """), {"trip": trip_id}).mappings().one()
+        if action == "dispatch":
+            if trip["status"] != "draft":
+                raise TripError("trip_not_draft")
+            ids = db.execute(text("SELECT so_id FROM delivery_stops WHERE trip_id=:trip"),
+                             {"trip": trip_id}).scalars().all()
+            if not ids:
+                raise TripError("empty_trip")
+            _lock_orders(db, trip["warehouse_id"], ids)
+            db.execute(text("""
+                UPDATE delivery_trips SET status='dispatched', dispatched_by=:username,
+                    dispatched_at=clock_timestamp() WHERE trip_id=:trip
+            """), {"trip": trip_id, "username": username})
+        elif action == "deliver":
+            details = _deliver(db, trip, stop_id, data, username)
+        elif action == "settle":
+            _settle(db, trip, data, username)
+        else:
+            raise ValueError("Invalid action")
+
+    status = db.execute(text("SELECT status FROM delivery_trips WHERE trip_id=:trip"),
+                        {"trip": trip_id}).scalar_one()
+    result = {"trip_id": trip_id, "trip_number": trip["trip_number"], "status": status}
+    # Never copy prices, reasons or addresses into general-purpose audit endpoints.
+    write_audit_log(db, "DELIVERY_TRIP_" + action.upper(), "DELIVERY_TRIP", trip_id, username,
+                    trip["warehouse_id"], {**details, "status": status, "request_id": key})
+    if key:
+        db.execute(text("""
+            INSERT INTO delivery_trip_requests (request_id, fingerprint, trip_id, result)
+            VALUES (:key, :hash, :trip, CAST(:result AS JSONB))
+        """), {"key": key, "hash": fingerprint, "trip": trip_id, "result": json.dumps(result)})
+    return result
