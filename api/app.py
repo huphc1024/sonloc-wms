@@ -203,6 +203,8 @@ def create_app():
                 return {"error": "Subscription has ended.", "code": "subscription_ended"}, 403
             if state == "read_only" and request.method not in {"GET", "HEAD"} and request.path not in auth_writes:
                 return {"error": "Subscription is read-only.", "code": "subscription_read_only"}, 403
+            # The tenant overview must show the same state this request was granted.
+            g.subscription_overview = {"renewal_date": policy[0], "state": state}
             return None
 
     app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()

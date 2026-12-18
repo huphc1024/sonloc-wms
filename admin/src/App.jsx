@@ -54,6 +54,7 @@ import VehicleMovements from './pages/VehicleMovements.jsx';
 import RateCards from './pages/RateCards.jsx';
 import Invoices from './pages/Invoices.jsx';
 import Customers from './pages/Customers.jsx';
+import ServiceOverview from './pages/ServiceOverview.jsx';
 import Subscriptions from './pages/Subscriptions.jsx';
 import TenantEnvironments from './pages/TenantEnvironments.jsx';
 
@@ -153,6 +154,7 @@ export default function App() {
         <Route path="/zones" element={<Navigate to="/data/zones" replace />} />
         <Route path="/preferred-bins" element={<Navigate to="/data/preferred-bins" replace />} />
         <Route path="/users" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.users') })}><Users /></ErrorBoundary>} />
+        <Route path="/service/overview" element={<ErrorBoundary fallbackMessage={t('serviceOverview.loadFailed')}><ServiceOverview /></ErrorBoundary>} />
         <Route path="/service/subscriptions" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.subscriptions') })}><Subscriptions /></ErrorBoundary>} />
         <Route path="/service/environments" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.tenantEnvironments') })}><TenantEnvironments /></ErrorBoundary>} />
         <Route path="/customer-users" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.customerUsers') })}><CustomerUsers /></ErrorBoundary>} />

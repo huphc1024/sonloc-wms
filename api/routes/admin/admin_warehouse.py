@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from constants import ACTION_TRANSFER, BIN_QUARANTINE
 from middleware.auth_middleware import (
-    require_admin_or_page_permission, require_auth, warehouse_scope_clause,
+    require_admin_or_page_permission, require_auth, require_role, warehouse_scope_clause,
 )
 from middleware.db import with_db
 from routes.admin import VALID_BIN_TYPES, VALID_ZONE_TYPES, admin_bp
@@ -22,6 +22,7 @@ from services.inventory_service import (
     release_satisfiable_backorders,
     RELEASE_SOURCE_TRANSFER,
 )
+from services.saas_plans import SERVICE_PLANS
 from services.webhook_dispatcher.backorder_notifier import (
     dispatch_backorder_notification,
 )
@@ -37,16 +38,40 @@ def _lock_warehouse_quota():
     return limit
 
 
-def _warehouse_quota_reached(limit):
-    return limit is not None and g.db.execute(
+def _active_warehouse_count():
+    return g.db.execute(
         text("SELECT COUNT(*) FROM warehouses WHERE is_active IS TRUE")
-    ).scalar() >= limit
+    ).scalar()
+
+
+def _warehouse_quota_reached(limit):
+    return limit is not None and _active_warehouse_count() >= limit
 
 
 def _warehouse_quota_error():
     return jsonify({"error": "Active warehouse limit reached",
                     "code": "warehouse_limit_reached"}), 409
 
+
+@admin_bp.route("/service-overview", methods=["GET"])
+@require_auth
+@require_role("ADMIN")
+@with_db
+def service_overview():
+    config = current_app.config
+    if not config.get("WMS_PILOT_MANAGED"):
+        return jsonify({"error": "Service overview unavailable"}), 404
+
+    plan = SERVICE_PLANS[config["WMS_SERVICE_PLAN"]]
+    return jsonify({
+        "tenant": config["WMS_PILOT_TENANT"],
+        "plan": {"code": plan.code, "name": plan.name},
+        "usage": {
+            "active_warehouses": _active_warehouse_count(),
+            "active_warehouse_limit": config["WMS_ACTIVE_WAREHOUSE_LIMIT"],
+        },
+        "subscription": g.get("subscription_overview"),
+    }), 200, {"Cache-Control": "no-store"}
 
 
 @admin_bp.route("/warehouses", methods=["GET"])

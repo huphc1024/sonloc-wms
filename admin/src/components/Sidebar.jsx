@@ -70,6 +70,7 @@ const NAV = [
   {
     labelKey: 'nav.serviceManagement',
     items: [
+      { to: '/service/overview', labelKey: 'nav.serviceOverview', adminOnly: true },
       { to: '/service/environments', labelKey: 'nav.tenantEnvironments', operatorOnly: true },
       { to: '/service/subscriptions', labelKey: 'nav.subscriptions', operatorOnly: true },
     ],
@@ -96,6 +97,7 @@ const NAV = [
 function canSeeNavItem(user, item) {
   if (!user) return false;
   if (user.role === 'ADMIN') return true;
+  if (item.adminOnly) return false;
   const allowed = user.allowed_pages;
   if (!Array.isArray(allowed)) return false;
   if (item.pageKeys) {
