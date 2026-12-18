@@ -53,6 +53,29 @@ def initialize_subscription_database(path):
             );
             CREATE INDEX IF NOT EXISTS subscription_history_tenant
                 ON subscription_history(tenant, id DESC);
+            CREATE TABLE IF NOT EXISTS renewal_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant TEXT NOT NULL REFERENCES subscriptions(tenant),
+                order_code INTEGER NOT NULL UNIQUE,
+                amount_vnd INTEGER NOT NULL CHECK (amount_vnd > 0),
+                next_renewal_date TEXT NOT NULL,
+                previous_renewal_date TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                link_id TEXT UNIQUE,
+                currency TEXT CHECK (currency = 'VND'),
+                checkout_url TEXT,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending','paid','needs_review','expired','cancelled')),
+                create_until INTEGER,
+                last_error TEXT,
+                confirmed_at TEXT,
+                amount_paid INTEGER
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS renewal_payments_open
+                ON renewal_payments(tenant) WHERE status = 'pending';
+            CREATE INDEX IF NOT EXISTS renewal_payments_latest ON renewal_payments(tenant, id DESC);
             CREATE TABLE IF NOT EXISTS tenant_environments (
                 tenant TEXT PRIMARY KEY,
                 company_name TEXT NOT NULL,

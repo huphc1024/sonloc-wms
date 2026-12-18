@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { useLocale } from '../i18n/locale.jsx';
+import RenewalPayment from './RenewalPayment.jsx';
 
 const EMPTY = { tenant: '', renewal_date: '', payment_status: 'pending', plan_code: null, active_warehouse_limit: null, grace_days: null, service_ended: false, revision: 0, note: '' };
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +60,15 @@ function renewalTerm(date, today) {
   return 'active';
 }
 
+function subscriptionPath(tenant) {
+  return tenant ? '/admin/subscriptions?tenant=' + encodeURIComponent(tenant) : '/admin/subscriptions';
+}
+
+function subscriptionForm(row) {
+  const { lifecycle: _LIFECYCLE, ...subscription } = row;
+  return { ...subscription, note: '' };
+}
+
 export default function Subscriptions() {
   const { locale, t } = useLocale();
   const labels = LABELS[locale];
@@ -73,11 +83,11 @@ export default function Subscriptions() {
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
   const [payment, setPayment] = useState('');
+  const selectedTenant = useRef('');
 
   useEffect(() => {
     let cancelled = false;
-    const query = tenant ? '?tenant=' + encodeURIComponent(tenant) : '';
-    api.get('/admin/subscriptions' + query).then(async (response) => {
+    api.get(subscriptionPath(tenant)).then(async (response) => {
       if (response?.ok) {
         const body = await response.json();
         if (!cancelled) setData({ ...body, tenant });
@@ -93,9 +103,9 @@ export default function Subscriptions() {
   }, [tenant, revision]);
 
   function select(row) {
+    selectedTenant.current = row.tenant;
     setTenant(row.tenant);
-    const { lifecycle: _LIFECYCLE, ...subscription } = row;
-    setForm({ ...subscription, note: '' });
+    setForm(subscriptionForm(row));
     setError('');
     setSaved(false);
   }
@@ -111,6 +121,7 @@ export default function Subscriptions() {
         setError(response?.status === 409 ? 'conflict' : 'saveError');
         return;
       }
+      selectedTenant.current = form.tenant;
       setTenant(form.tenant);
       setForm(null);
       setSaved(true);
@@ -120,6 +131,32 @@ export default function Subscriptions() {
       setError('saveError');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function refreshSubscription(tenantId) {
+    if (selectedTenant.current !== tenantId) return false;
+    setPending(true);
+    try {
+      const response = await api.get(subscriptionPath(tenantId));
+      if (!response?.ok) return false;
+      const body = await response.json();
+      if (selectedTenant.current !== tenantId) return false;
+      const current = body.subscriptions.find((row) => row.tenant === tenantId);
+      if (!current) return false;
+      const previous = data?.subscriptions.find((row) => row.tenant === tenantId);
+      // Rebase an untouched manual form. Edits retain their original revision
+      // so the existing save conflict check can preserve the operator's work.
+      if (previous) {
+        setForm((draft) => JSON.stringify(draft) === JSON.stringify(subscriptionForm(previous))
+          ? subscriptionForm(current) : draft);
+      }
+      setData({ ...body, tenant: tenantId });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (selectedTenant.current === tenantId) setPending(false);
     }
   }
 
@@ -143,6 +180,8 @@ export default function Subscriptions() {
     && (!term || renewalTerm(row.renewal_date, data.today) === term)
     && (!payment || row.payment_status === payment)
   ));
+  const selectedSubscription = tenant && data?.tenant === tenant
+    ? data.subscriptions.find((row) => row.tenant === tenant) : null;
   const columns = [
     { key: 'tenant', label: labels.tenant, render: (row) => <button type="button" className="btn btn-sm" disabled={pending || saving} onClick={() => select(row)}>{row.tenant}</button> },
     { key: 'plan_code', label: labels.plan, render: (row) => planLabel(row.plan_code) },
@@ -180,6 +219,10 @@ export default function Subscriptions() {
       </div>
       <DataTable columns={columns} data={filtered} rowKey="tenant" emptyMessage={data.subscriptions.length ? labels.noMatches : labels.empty} />
     </>}
+    {selectedSubscription && (
+      <RenewalPayment key={tenant} subscription={selectedSubscription} today={data.today}
+        refreshSubscription={refreshSubscription} ledgerLoading={pending || saving} />
+    )}
     {form && <form onSubmit={save} className="card">
       <h2>{form.revision ? labels.edit : labels.create}</h2>
       <div className="form-row">
@@ -223,7 +266,7 @@ export default function Subscriptions() {
         <small>{labels.lifecycleSync}</small>
       </label>
       <label className="form-group">{labels.note}<textarea className="form-input" maxLength={500} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} /></label>
-      <button type="submit" className="btn btn-primary" disabled={saving}>{t('common.save')}</button>{' '}
+      <button type="submit" className="btn btn-primary" disabled={pending || saving}>{t('common.save')}</button>{' '}
       <button type="button" className="btn" disabled={saving} onClick={() => { setForm(null); setError(''); setRevision((value) => value + 1); }}>{t('common.cancel')}</button>
     </form>}
     {tenant && data?.tenant === tenant && <section className="card">

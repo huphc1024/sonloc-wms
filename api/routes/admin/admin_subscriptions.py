@@ -4,12 +4,14 @@ from dataclasses import asdict
 from datetime import date
 from typing import Annotated, Literal
 
-from flask import jsonify, request
+from flask import current_app, g, jsonify, request
 from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_validator
 
 from middleware.auth_middleware import require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
+from services import renewal_payments
+from services.payos_checkout import PayOSError
 from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS
 from services.saas_subscriptions import (
     SubscriptionQuotaRequiresPlan,
@@ -101,6 +103,65 @@ def _save_subscription(validated):
     if not saved:
         return jsonify({"error": "subscription_conflict"}), 409
     return jsonify({"saved": True})
+
+
+class RenewalRequest(BaseModel, extra="forbid"):
+    amount_vnd: int = Field(strict=True, gt=0, le=2**53 - 1)
+    next_renewal_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+
+
+@with_db
+def _payment_operator():
+    # Release the staff DB session before making any external request.
+    return can_manage_subscriptions()
+
+
+@admin_bp.route("/subscriptions/<tenant>/renewal-payment", methods=["GET", "POST"])
+@admin_bp.post("/subscriptions/<tenant>/renewal-payment/reconcile", defaults={"reconcile": True})
+@require_auth
+def renewal_payment(tenant, reconcile=False):
+    if not _payment_operator():
+        return jsonify({"error": "Permission denied"}), 403
+    provider = current_app.extensions.get("payos")
+    if request.method == "POST":
+        if not provider:
+            return jsonify({"error": "payments_disabled"}), 404
+        body = request.get_json(silent=True)
+        try:
+            if reconcile:
+                if body != {}:
+                    return jsonify({"error": "validation_error"}), 400
+                renewal_payments.reconcile(provider, tenant)
+            else:
+                fields = RenewalRequest.model_validate(body)
+                renewal = date.fromisoformat(fields.next_renewal_date).isoformat()
+                renewal_payments.start(provider, tenant, fields.amount_vnd, renewal,
+                                       fields.revision, g.current_user["username"])
+        except renewal_payments.PaymentConflict:
+            return jsonify({"error": "payment_conflict"}), 409
+        except ValueError:
+            return jsonify({"error": "validation_error"}), 400
+        except PayOSError:
+            if reconcile:
+                return jsonify({"error": "payment_unconfirmed"}), 503
+            # The saved order remains pending even if POST timed out.
+    return jsonify(renewal_payments.overview(tenant, bool(provider))), 200, {"Cache-Control": "no-store"}
+
+
+def payos_webhook():
+    provider = current_app.extensions["payos"]
+    body = request.get_json(silent=True)
+    try:
+        data = provider.verify(body)
+    except PayOSError:
+        return jsonify({"error": "invalid_webhook"}), 400
+    if body.get("success") is True and body.get("code") == "00" and data.get("code") == "00":
+        try:
+            renewal_payments.notify(provider, data)
+        except PayOSError:
+            return jsonify({"error": "payment_unconfirmed"}), 503
+    return jsonify({"ok": True})
 
 
 class SaveTenantEnvironmentRequest(BaseModel):

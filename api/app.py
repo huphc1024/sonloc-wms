@@ -218,6 +218,13 @@ def create_app():
         )
         from services.saas_subscriptions import initialize_subscription_database
         initialize_subscription_database(path)
+        if app.config["WMS_SAAS_OPERATOR_IDS"]:
+            from services.payos_checkout import PayOS
+            provider = PayOS.from_env()
+            if provider:
+                from routes.admin.admin_subscriptions import payos_webhook
+                app.extensions["payos"] = provider
+                app.add_url_rule("/api/saas/payments/payos/webhook", view_func=payos_webhook, methods=["POST"])
 
     if plan is not None:
         try:
