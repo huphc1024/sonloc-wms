@@ -50,6 +50,16 @@ export default function TenantEnvironments() {
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [onboarding, setOnboarding] = useState(null);
+  const provisionLabels = locale === 'vi' ? {
+    add: 'Cấp khách mới', plan: 'Gói thuê bao', renewal: 'Ngày gia hạn đầu tiên', progress: 'Tiến độ cấp',
+    requested: 'Chờ cấp', provisioned: 'Đã cấp DB và Admin', ready: 'Sẵn sàng', refresh: 'Cập nhật tiến độ',
+    saved: 'Đã đặt yêu cầu cấp môi trường.',
+  } : {
+    add: 'Onboard customer', plan: 'Service plan', renewal: 'First renewal date', progress: 'Provisioning',
+    requested: 'Awaiting provisioning', provisioned: 'Database and Admin provisioned', ready: 'Ready',
+    refresh: 'Refresh progress', saved: 'Onboarding requested.',
+  };
   const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -86,7 +96,29 @@ export default function TenantEnvironments() {
     const fields = Object.fromEntries(AUDIT_FIELDS.map((field) => [field, row[field] ?? '']));
     setSelected(row.tenant);
     setForm({ ...fields, tenant: row.tenant, revision: row.revision, note: '' });
+    setOnboarding(null);
     setMessage('');
+  }
+
+  async function requestOnboarding(event) {
+    event.preventDefault();
+    setSaving(true);
+    setMessage('');
+    try {
+      const response = await api.post('/admin/tenant-environments/onboarding', onboarding);
+      if (!response?.ok) {
+        setMessage(response?.status === 409 ? 'conflict' : response?.status === 403 ? 'denied' : 'saveError');
+        return;
+      }
+      setSelected(onboarding.tenant);
+      setOnboarding(null);
+      setMessage('onboardingSaved');
+      setReload((value) => value + 1);
+    } catch {
+      setMessage('saveError');
+    } finally {
+      setSaving(false);
+    }
   }
 
   function update(field, value) {
@@ -127,6 +159,7 @@ export default function TenantEnvironments() {
     { key: 'company_name', label: labels.company_name },
     { key: 'environment', label: labels.environment, render: (row) => display('environment', row.environment) },
     { key: 'status', label: labels.status, render: (row) => display('status', row.status) },
+    { key: 'onboarding_status', label: provisionLabels.progress, render: (row) => provisionLabels[row.onboarding_status] || '—' },
     ...VERSION_FIELDS.map((field) => ({ key: field, label: labels[field], render: (row) => display(field, row[field]) })),
     { key: 'renewal_date', label: labels.renewal_date, render: (row) => display('renewal_date', row.renewal_date) },
     { key: 'payment_status', label: labels.payment_status, render: (row) => display('payment_status', row.payment_status) },
@@ -135,12 +168,47 @@ export default function TenantEnvironments() {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16 }}>
       <PageHeader title={t('nav.tenantEnvironments')}>
-        {data && <button type="button" className="btn btn-primary" disabled={saving} onClick={() => edit(EMPTY)}>{labels.add}</button>}
+        {data?.plans?.length > 0 && <button type="button" className="btn btn-primary" disabled={saving} onClick={() => {
+          setForm(null);
+          setMessage('');
+          setOnboarding({ tenant: '', company_name: '', plan_code: data.plans[0].code, renewal_date: '' });
+        }}>{provisionLabels.add}</button>}
+        {data && <button type="button" className="btn" disabled={saving} onClick={() => edit(EMPTY)}>{labels.add}</button>}
+        {data && <button type="button" className="btn" disabled={saving} onClick={() => setReload((value) => value + 1)}>
+          {provisionLabels.refresh}
+        </button>}
       </PageHeader>
       {loadError && <p role="alert">{labels[loadError]}</p>}
-      {message && <p role={message === 'saved' ? 'status' : 'alert'}>{labels[message]}</p>}
+      {message && <p role={['saved', 'onboardingSaved'].includes(message) ? 'status' : 'alert'}>
+        {message === 'onboardingSaved' ? provisionLabels.saved : labels[message]}
+      </p>}
       {!data && !loadError && <p role="status">{t('common.loading')}</p>}
       {data && <DataTable columns={columns} data={data.environments} rowKey="tenant" />}
+      {onboarding && <form className="card" onSubmit={requestOnboarding}>
+        <h2>{provisionLabels.add}</h2>
+        <fieldset disabled={saving} style={{ border: 0, padding: 0 }}>
+          <div className="form-row">
+            {[
+              ['tenant', labels.tenant, { maxLength: 31, pattern: '[a-z][a-z0-9_]{1,30}' }],
+              ['company_name', labels.company_name, { maxLength: 120 }],
+              ['renewal_date', provisionLabels.renewal, { type: 'date' }],
+            ].map(([field, label, props]) => (
+              <label className="form-group" key={field}>{label}
+                <input className="form-input" required {...props} value={onboarding[field]}
+                  onChange={(event) => setOnboarding({ ...onboarding, [field]: event.target.value })} />
+              </label>
+            ))}
+            <label className="form-group">{provisionLabels.plan}
+              <select className="form-input" value={onboarding.plan_code}
+                onChange={(event) => setOnboarding({ ...onboarding, plan_code: event.target.value })}>
+                {data.plans.map((plan) => <option value={plan.code} key={plan.code}>{plan.name}</option>)}
+              </select>
+            </label>
+          </div>
+          <button type="submit" className="btn btn-primary">{t('common.save')}</button>{' '}
+          <button type="button" className="btn" onClick={() => setOnboarding(null)}>{t('common.cancel')}</button>
+        </fieldset>
+      </form>}
       {form && (
         <form onSubmit={save} className="card">
           <h2>{form.revision ? labels.edit : labels.add}</h2>

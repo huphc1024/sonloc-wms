@@ -275,6 +275,30 @@ def test_plan_change_is_due_and_preflight_checked_then_records_one_application(c
     assert result["plan_change"]["status"] == "applied"
 
 
+def test_onboarding_creates_environment_and_subscription_once(console):
+    client, operator, customer_admin = console
+    root = "/api/admin/tenant-environments"
+    request = {"tenant": "demo", "company_name": "Demo Company",
+               "plan_code": "warehouse_transport", "renewal_date": "2027-01-10"}
+    assert client.post(root + "/onboarding", json=request, headers=customer_admin).status_code == 403
+    assert client.post(root + "/onboarding", json={**request, "tenant": "alpha"}, headers=operator).status_code == 409
+    assert client.post(root + "/onboarding", json={**request, "plan_code": "invalid"}, headers=operator).status_code == 400
+    for _ in range(2):
+        assert client.post(root + "/onboarding", json=request, headers=operator).status_code == 200
+    environment = client.get(root + "?tenant=demo", headers=operator).json
+    row, = environment["environments"]
+    assert row["status"] == "planned" and row["onboarding_status"] == "requested"
+    assert len(environment["history"]) == 1
+    assert client.post(root, json={
+        "tenant": row["tenant"], "company_name": row["company_name"], "environment": row["environment"],
+        "revision": row["revision"], "status": "ready",
+    }, headers=operator).status_code == 409
+    subscriptions = client.get("/api/admin/subscriptions?tenant=demo", headers=operator).json
+    subscription = next(row for row in subscriptions["subscriptions"] if row["tenant"] == "demo")
+    assert (subscription["payment_status"], subscription["plan_code"]) == ("pending", "warehouse_transport")
+    assert len(subscriptions["history"]) == 1
+
+
 def test_tracks_versions_without_changing_subscription(console):
     client, operator, _ = console
     assert client.post(ENDPOINT, headers=operator, json=NEW_RECORD).status_code == 200

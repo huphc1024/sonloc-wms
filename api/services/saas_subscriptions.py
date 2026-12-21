@@ -112,6 +112,14 @@ def initialize_subscription_database(path):
             );
             CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
                 ON tenant_environment_history(tenant, id DESC);
+            CREATE TABLE IF NOT EXISTS tenant_onboarding (
+                tenant TEXT PRIMARY KEY REFERENCES tenant_environments(tenant),
+                plan_code TEXT NOT NULL,
+                renewal_date TEXT NOT NULL,
+                requested_by TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('requested','provisioned','ready')),
+                api_port INTEGER UNIQUE CHECK (api_port BETWEEN 1024 AND 65535)
+            );
         """)
         columns = {row[1] for row in db.execute("PRAGMA table_info(subscriptions)")}
         if "plan_code" not in columns:
@@ -222,9 +230,10 @@ def list_tenant_environments(tenant):
     with closing(connect()) as db:
         db.execute("BEGIN")
         environments = [dict(row) for row in db.execute("""
-            SELECT env.*, sub.renewal_date, sub.payment_status
+            SELECT env.*, sub.renewal_date, sub.payment_status, onboarding.status AS onboarding_status
             FROM tenant_environments env
             LEFT JOIN subscriptions sub ON sub.tenant = env.tenant
+            LEFT JOIN tenant_onboarding onboarding ON onboarding.tenant = env.tenant
             ORDER BY env.tenant
         """)]
         history = [
@@ -243,6 +252,11 @@ def save_tenant_environment(tenant, current, revision, note):
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM tenant_environments WHERE tenant = ?", (tenant,)).fetchone()
         if revision != (row["revision"] if row else 0):
+            return False
+        onboarding = db.execute("SELECT status FROM tenant_onboarding WHERE tenant=?", (tenant,)).fetchone()
+        if onboarding and onboarding["status"] != "ready" and (
+            current["status"] != "planned" or current["environment"] != row["environment"]
+        ):
             return False
         previous = {key: row[key] for key in current} if row else None
         if previous == current:
@@ -265,11 +279,53 @@ def save_tenant_environment(tenant, current, revision, note):
                 schema_version = excluded.schema_version,
                 revision = excluded.revision
         """, {**current, "tenant": tenant, "revision": revision + 1})
-        db.execute("""
-            INSERT INTO tenant_environment_history (
-                tenant, changed_at, operator, previous, current, note
-            ) VALUES (?, ?, ?, ?, ?, ?)
-        """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              g.current_user["username"], json.dumps(previous) if previous else None,
-              json.dumps(current), note))
+        record_environment_history(db, tenant, g.current_user["username"], previous, current, note)
     return True
+
+
+def request_tenant_onboarding(tenant, company_name, plan_code, renewal_date):
+    operator = g.current_user["username"]
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("""
+            SELECT o.tenant, o.status, o.plan_code, o.renewal_date, e.company_name
+              FROM tenant_onboarding o JOIN tenant_environments e USING (tenant)
+             WHERE o.tenant=?
+        """, (tenant,)).fetchone()
+        if existing:
+            return dict(existing) if (
+                existing["company_name"], existing["plan_code"], existing["renewal_date"]
+            ) == (company_name, plan_code, renewal_date) else None
+        if (db.execute("SELECT 1 FROM tenant_environments WHERE tenant=?", (tenant,)).fetchone()
+                or db.execute("SELECT 1 FROM subscriptions WHERE tenant=?", (tenant,)).fetchone()):
+            return None
+        if renewal_date < subscription_today().isoformat():
+            raise ValueError("onboarding_renewal_past")
+        db.execute("""
+            INSERT INTO tenant_environments (tenant, company_name, environment, status, revision)
+            VALUES (?, ?, 'pilot', 'planned', 1)
+        """, (tenant, company_name))
+        db.execute("""
+            INSERT INTO subscriptions (tenant, renewal_date, payment_status, plan_code, revision)
+            VALUES (?, ?, 'pending', ?, 1)
+        """, (tenant, renewal_date, plan_code))
+        db.execute("""
+            INSERT INTO tenant_onboarding (tenant, plan_code, renewal_date, requested_by, status)
+            VALUES (?, ?, ?, ?, 'requested')
+        """, (tenant, plan_code, renewal_date, operator))
+        snapshot = {"company_name": company_name, "environment": "pilot", "status": "planned",
+                    "admin_url": None, "portal_url": None, "app_version": None, "schema_version": None}
+        record_environment_history(db, tenant, operator, None, snapshot, "Tenant onboarding requested")
+        record_subscription_history(db, tenant, operator, None, {
+            "plan_code": plan_code, "renewal_date": renewal_date, "payment_status": "pending",
+            "active_warehouse_limit": None, "grace_days": None, "service_ended": False,
+        }, "Tenant onboarding requested")
+        return {"tenant": tenant, "status": "requested"}
+
+
+def record_environment_history(db, tenant, operator, previous, current, note):
+    db.execute("""
+        INSERT INTO tenant_environment_history (tenant, changed_at, operator, previous, current, note)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"), operator,
+          json.dumps(previous) if previous else None, json.dumps(current), note))

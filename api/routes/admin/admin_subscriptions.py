@@ -19,6 +19,7 @@ from services.saas_subscriptions import (
     can_manage_subscriptions,
     list_subscriptions,
     list_tenant_environments,
+    request_tenant_onboarding,
     save_subscription,
     save_tenant_environment,
 )
@@ -241,9 +242,42 @@ class SaveTenantEnvironmentRequest(BaseModel):
 def tenant_environments():
     if not can_manage_subscriptions():
         return jsonify({"error": "Permission denied"}), 403
-    response = jsonify(list_tenant_environments(request.args.get("tenant")))
+    response = jsonify(**list_tenant_environments(request.args.get("tenant")),
+                       plans=[asdict(plan) for plan in SERVICE_PLANS.values()])
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+class TenantOnboardingRequest(BaseModel, extra="forbid"):
+    tenant: str = Field(pattern=r"^[a-z][a-z0-9_]{1,30}$")
+    company_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    plan_code: str
+    renewal_date: date
+
+
+@admin_bp.post("/tenant-environments/onboarding")
+@require_auth
+@with_db
+def onboard_tenant():
+    if not can_manage_subscriptions():
+        return jsonify({"error": "Permission denied"}), 403
+    if not isinstance(request.get_json(silent=True), dict):
+        return jsonify({"error": "validation_error"}), 400
+    return _request_onboarding()
+
+
+@validate_body(TenantOnboardingRequest)
+def _request_onboarding(validated):
+    if validated.plan_code not in SERVICE_PLANS:
+        return jsonify({"error": "unknown_plan"}), 400
+    try:
+        result = request_tenant_onboarding(validated.tenant, validated.company_name, validated.plan_code,
+                                           validated.renewal_date.isoformat())
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    if result is None:
+        return jsonify({"error": "tenant_environment_conflict"}), 409
+    return jsonify(result), 200, {"Cache-Control": "no-store"}
 
 
 @admin_bp.post("/tenant-environments")
