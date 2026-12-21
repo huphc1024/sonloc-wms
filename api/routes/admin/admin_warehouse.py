@@ -6,7 +6,7 @@ import uuid
 from flask import current_app, g, jsonify, request
 from sqlalchemy import text
 
-from constants import ACTION_TRANSFER, BIN_QUARANTINE
+from constants import ACTION_TRANSFER, BIN_PICKABLE, BIN_PICKABLE_STAGING, BIN_QUARANTINE, BIN_STAGING
 from middleware.auth_middleware import (
     require_admin_or_page_permission, require_auth, require_role, warehouse_scope_clause,
 )
@@ -53,6 +53,45 @@ def _warehouse_quota_error():
                     "code": "warehouse_limit_reached"}), 409
 
 
+def _warehouse_setup_progress():
+    return dict(g.db.execute(text("""
+        WITH first_warehouse AS (
+            SELECT warehouse_id, warehouse_code FROM warehouses
+            WHERE is_active IS TRUE ORDER BY warehouse_id LIMIT 1
+        ), active_bins AS (
+            SELECT b.bin_type
+            FROM bins b JOIN zones z USING (zone_id, warehouse_id)
+            JOIN first_warehouse w USING (warehouse_id)
+            WHERE b.is_active IS TRUE AND z.is_active IS TRUE
+        )
+        SELECT
+            (SELECT warehouse_code FROM first_warehouse) AS warehouse_code,
+            EXISTS (SELECT 1 FROM active_bins WHERE bin_type IN (:staging, :combined)) AS receiving_bin,
+            EXISTS (SELECT 1 FROM active_bins WHERE bin_type = :pickable) AS storage_bin,
+            EXISTS (SELECT 1 FROM items WHERE is_active IS TRUE) AS item,
+            EXISTS (
+                SELECT 1 FROM users u
+                JOIN first_warehouse w ON w.warehouse_id = ANY(u.warehouse_ids)
+                WHERE u.role = 'USER' AND u.is_active IS TRUE AND (
+                    cardinality(u.allowed_functions) > 0
+                    OR EXISTS (SELECT 1 FROM user_page_permissions p WHERE p.user_id=u.user_id)
+                )
+            ) AS staff,
+            (
+                EXISTS (
+                    SELECT 1 FROM purchase_orders po JOIN first_warehouse w USING (warehouse_id)
+                    WHERE po.status NOT IN ('CANCELLED', 'VOID')
+                      AND EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.po_id=po.po_id)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM sales_orders so JOIN first_warehouse w USING (warehouse_id)
+                    WHERE so.order_type='sale' AND so.status NOT IN ('CANCELLED', 'REFUNDED')
+                      AND EXISTS (SELECT 1 FROM sales_order_lines l WHERE l.so_id=so.so_id)
+                )
+            ) AS first_order
+    """), {"staging": BIN_STAGING, "combined": BIN_PICKABLE_STAGING, "pickable": BIN_PICKABLE}).mappings().one())
+
+
 @admin_bp.route("/service-overview", methods=["GET"])
 @require_auth
 @require_role("ADMIN")
@@ -71,6 +110,7 @@ def service_overview():
             "active_warehouse_limit": config["WMS_ACTIVE_WAREHOUSE_LIMIT"],
         },
         "subscription": g.get("subscription_overview"),
+        "warehouse_setup": _warehouse_setup_progress(),
     }), 200, {"Cache-Control": "no-store"}
 
 

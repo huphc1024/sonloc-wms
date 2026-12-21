@@ -80,7 +80,9 @@ def test_local_usage_matches_quota_and_no_policy(tenant, auth_headers, _db_trans
         result = client.get(path, headers=auth_headers)
         assert result.status_code == 200
         assert result.headers["Cache-Control"] == "no-store"
-        assert result.get_json() == expected
+        payload = result.get_json()
+        assert payload.pop("warehouse_setup")["warehouse_code"] == "APT-LAB"
+        assert payload == expected
     assert client.put(WAREHOUSES + "/2", headers=auth_headers, json={"is_active": True}).status_code == 200
     usage = client.get(OVERVIEW, headers=auth_headers).get_json()["usage"]
     assert usage == {"active_warehouses": 2, "active_warehouse_limit": 2}
@@ -88,6 +90,59 @@ def test_local_usage_matches_quota_and_no_policy(tenant, auth_headers, _db_trans
     assert denied.status_code == 409 and denied.get_json()["code"] == "warehouse_limit_reached"
     _db_transaction.execute(text("UPDATE warehouses SET is_active = FALSE"))
     assert client.get(OVERVIEW, headers=auth_headers).get_json()["usage"]["active_warehouses"] == 0
+
+
+def test_setup_progress_uses_the_selected_active_warehouse(tenant, auth_headers, _db_transaction):
+    client = tenant(limit=2)
+    db = _db_transaction
+
+    def setup():
+        return client.get(OVERVIEW + "?warehouse_id=1&tenant=beta", headers=auth_headers).json["warehouse_setup"]
+
+    db.execute(text("UPDATE warehouses SET is_active=FALSE"))
+    db.execute(text("UPDATE items SET is_active=FALSE"))
+    assert setup() == {"warehouse_code": None, "receiving_bin": False, "storage_bin": False,
+                       "item": False, "staff": False, "first_order": False}
+    result = client.post(WAREHOUSES, headers=auth_headers, json={
+        "warehouse_code": "FIRST", "warehouse_name": "First test warehouse",
+    })
+    assert result.status_code == 201
+    wid = result.json["warehouse_id"]
+    assert setup() == {"warehouse_code": "FIRST", "receiving_bin": False, "storage_bin": False,
+                       "item": False, "staff": False, "first_order": False}
+    zid = db.execute(text("""
+        INSERT INTO zones (warehouse_id, zone_code, zone_name, zone_type)
+        VALUES (:wid,'SETUP','Setup','RECEIVING') RETURNING zone_id
+    """), {"wid": wid}).scalar_one()
+    db.execute(text("""
+        INSERT INTO bins (warehouse_id, zone_id, bin_code, bin_barcode, bin_type, external_id)
+        VALUES (:wid,:zid,'SETUP-R','SETUP-R','Staging',gen_random_uuid()),
+               (:wid,:zid,'SETUP-P','SETUP-P','Pickable',gen_random_uuid())
+    """), {"wid": wid, "zid": zid})
+    setup_bins = setup()
+    assert setup_bins["receiving_bin"] and setup_bins["storage_bin"]
+    db.execute(text("UPDATE zones SET is_active=FALSE WHERE zone_id=:zid"), {"zid": zid})
+    assert not setup()["receiving_bin"] and not setup()["storage_bin"]
+    db.execute(text("UPDATE zones SET is_active=TRUE WHERE zone_id=:zid"), {"zid": zid})
+    db.execute(text("UPDATE items SET is_active=TRUE WHERE item_id=1"))
+    db.execute(text("""
+        INSERT INTO users (username,password_hash,full_name,role,warehouse_ids,allowed_functions,external_id)
+        VALUES ('setup-staff','unused','Setup staff','USER',ARRAY[:wid],'{}',gen_random_uuid())
+    """), {"wid": wid})
+    assert not setup()["staff"]
+    db.execute(text("UPDATE users SET allowed_functions=ARRAY['receive'] WHERE username='setup-staff'"))
+    po = db.execute(text("""
+        INSERT INTO purchase_orders (po_number, vendor_name, status, warehouse_id, external_id)
+        VALUES ('SETUP-PO','Demo','OPEN',:wid,gen_random_uuid()) RETURNING po_id
+    """), {"wid": wid}).scalar_one()
+    assert not setup()["first_order"]
+    db.execute(text("""
+        INSERT INTO purchase_order_lines (po_id,item_id,quantity_ordered,line_number) VALUES (:po,1,1,1)
+    """), {"po": po})
+    assert setup() == {"warehouse_code": "FIRST", "receiving_bin": True, "storage_bin": True,
+                       "item": True, "staff": True, "first_order": True}
+    db.execute(text("UPDATE purchase_orders SET status='CANCELLED' WHERE po_id=:po"), {"po": po})
+    assert not setup()["first_order"]
 
 
 @pytest.mark.parametrize(("renewal", "grace_days", "state"), [

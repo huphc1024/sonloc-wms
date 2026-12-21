@@ -22,6 +22,8 @@ python scripts/onboard-wms-tenant.py $tenantCode --registry $registry --root $pr
 
 Ops bàn giao mật khẩu tạm từ tệp `admin-initial.txt` qua kênh an toàn, xóa tệp sau khi bàn giao, rồi người nhận đổi mật khẩu ở lần đăng nhập đầu. Chạy xác minh trong phiên khác khi API đã chạy. CLI hỏi token Admin bằng đầu vào ẩn, hoặc đọc `WMS_PILOT_VERIFY_TOKEN`. Nếu tạo tài nguyên đã hoàn tất nhưng ghi sổ bị gián đoạn, lệnh cấp lại dùng biên nhận trong thư mục riêng. Nếu thiếu biên nhận, Ops kiểm tra phần còn lại trước khi xử lý. Luồng này cấp API local và dữ liệu. Hostname, TLS và frontend phục vụ khách thuộc bước triển khai môi trường.
 
+Sau khi nhận tài khoản, Admin dùng [luồng tự thiết lập kho đầu tiên](saas-warehouse-setup.md) trong Tổng quan dịch vụ.
+
 ## Tiêu chí nghiệm thu
 
 - Tài khoản operator mới đặt được yêu cầu. Retry tạo đúng một môi trường và một thuê bao.

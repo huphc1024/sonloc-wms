@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
@@ -100,11 +100,37 @@ describe('Service overview', () => {
     localStorage.setItem('sentry_admin_locale', 'vi');
     api.get.mockResolvedValue(response(200, {
       ...overview, subscription: { renewal_date: '2027-02-01', state: 'read_only' },
+      warehouse_setup: { warehouse_code: 'WH-01', receiving_bin: true, storage_bin: false },
     }));
     renderPage();
     expect(await screen.findByText('Chỉ đọc')).toBeInTheDocument();
     expect(screen.getByText('01/02/2027')).toBeInTheDocument();
     expect(screen.getByText('1 trên 2')).toBeInTheDocument();
+    const guide = within(screen.getByRole('region', { name: 'Thiết lập kho đầu tiên' }));
+    expect(guide.getByText(/Thuê bao đang ở chế độ chỉ đọc/)).toBeInTheDocument();
+    expect(guide.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('links to setup screens and refreshes progress in one overview request', async () => {
+    api.get.mockResolvedValueOnce(response(200, {
+      ...overview, warehouse_setup: { warehouse_code: null },
+    })).mockResolvedValueOnce(response(200, {
+      ...overview, warehouse_setup: {
+        warehouse_code: 'WH-01', receiving_bin: true, storage_bin: false,
+        item: true, staff: false, first_order: false,
+      },
+    }));
+    renderPage();
+    const guide = within(await screen.findByRole('region', { name: 'Set up your first warehouse' }));
+    expect(guide.getByRole('link', { name: 'Warehouses' })).toHaveAttribute('href', '/data/warehouses');
+    expect(guide.queryByRole('link', { name: 'Bins' })).not.toBeInTheDocument();
+    fireEvent.click(guide.getByRole('button', { name: 'Refresh progress' }));
+    const refreshed = within(await screen.findByRole('region', { name: 'Set up your first warehouse' }));
+    expect(refreshed.getByText('Warehouse in setup: WH-01')).toBeInTheDocument();
+    expect(refreshed.getByRole('link', { name: 'Bins' })).toHaveAttribute('href', '/data/bins');
+    expect(refreshed.getByRole('link', { name: 'Purchase Orders' })).toHaveAttribute('href', '/purchase-orders');
+    expect(refreshed.getAllByText('Done')).toHaveLength(2);
+    expect(api.get.mock.calls).toEqual([[endpoint], [endpoint]]);
   });
 
   it.each([['server response', response(503)], ['network failure', new Error('offline')]])(
