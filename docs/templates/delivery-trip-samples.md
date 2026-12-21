@@ -4,6 +4,7 @@ Bộ mẫu dùng dữ liệu giả để đối chiếu một chuyến từ đơ
 
 | Mẫu | Cách dùng |
 | --- | --- |
+| [Phiếu xác nhận giao hàng để in A4](delivery-trip-pod-form.html) | Mở bằng trình duyệt rồi in một phiếu cho mỗi lượt giao của một SO. Khi giao được hàng, người nhận ký trên phiếu và điều phối nhập mã phiếu vào Admin. Khi giao 0 kiện, ghi lý do và để trống phần ký của người nhận nếu họ vắng mặt. |
 | [Bảng kê chứng từ giao (POD)](delivery-trip-pod.csv) | Một dòng cho mỗi lượt giao của một SO. Giữ mã chuyến, kho, số SO, số kiện giao trong lượt và tham chiếu chứng từ đã lưu. `planned_packages` là tổng dự kiến của SO và lặp lại để tra cứu. Cộng `delivered_packages` để đối chiếu. Khi giao ít hơn số còn lại, ghi lý do. Khi có kiện giao thành công, nhập mã POD vào Admin. |
 | [Bảng giá theo tuyến](delivery-trip-rate-card.csv) | Dùng mã chủ hàng, nhà vận tải, kho và tuyến để tìm giá. Mẫu chọn giá theo ngày xuất giao ở giờ Việt Nam và tính cả ngày hết hiệu lực. Mỗi loại phí có đơn vị tính và hai số tiền VND nguyên riêng cho thu chủ hàng và trả nhà vận tải. Đối chiếu điều kiện áp phí trước khi cộng vào số chốt. |
 | [Bảng kê chốt cước](delivery-trip-settlement.csv) | Một dòng mỗi chuyến đã chốt. Nối về chứng từ bằng mã chuyến và mã kho trong cùng tenant. Ghi lý do kèm tham chiếu duyệt khi số cuối khác số khai báo. |
