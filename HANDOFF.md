@@ -74,6 +74,8 @@
 
 10. **Cấp khách mới từ console operator.** Đã triển khai tại `4608566`. Operator tạo môi trường dự kiến và thuê bao trong cùng giao dịch, chọn gói và ngày gia hạn. CLI trên host Ops cấp DB và Admin, rồi xác minh tenant, gói và quota sau khi Admin đổi mật khẩu. 32 ca API đạt, build Admin đạt, diễn tập cấp một tenant tổng hợp trên PostgreSQL và Flask thật đạt, gồm gửi lại, cấp lại và xác minh lặp. Chưa cấp môi trường khách thật. [Đặc tả và cách chạy](../tp-flow-main/docs/saas-onboarding.md)
 
+11. **Khách tự thiết lập kho đầu tiên.** Đã triển khai tại `954860e` trong Tổng quan dịch vụ của Admin tenant. Dẫn đến các màn tạo kho, khu/ô, mã hàng, cấp quyền nhân viên tùy chọn và tạo chứng từ đầu tiên. Tiến độ đọc dữ liệu của tenant, gắn với kho hoạt động đầu tiên và cập nhật khi quay lại trang hoặc bấm cập nhật. Thuê bao chỉ đọc xem được tiến độ. 11 ca PostgreSQL, 9 ca Admin và build đạt. [Đặc tả thiết lập kho](../tp-flow-main/docs/saas-warehouse-setup.md)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
