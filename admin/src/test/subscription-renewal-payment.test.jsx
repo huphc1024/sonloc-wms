@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { LocaleProvider } from '../i18n/locale.jsx';
 import Subscriptions from '../pages/Subscriptions.jsx';
 
-vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const endpoint = '/admin/subscriptions/alpha/renewal-payment';
 const tenantPath = '/admin/subscriptions?tenant=alpha';
@@ -53,6 +53,31 @@ async function fillPayment(section, date = '2027-02-01') {
 
 describe('Operator renewal payments', () => {
   beforeEach(() => { vi.resetAllMocks(); });
+
+  it('schedules and cancels a plan change without changing the current plan', async () => {
+    const ledger = wire({ enabled: false });
+    const planEndpoint = '/admin/subscriptions/alpha/plan-change';
+    ledger.plans.push({ code: 'warehouse_transport', name: 'Kho + Vận tải', default_active_warehouse_limit: 2 });
+    api.post.mockImplementationOnce(async (_, payload) => {
+      ledger.plan_change = { ...payload, effective_date: record.renewal_date, status: 'scheduled' };
+      return response({ plan_change: ledger.plan_change });
+    });
+    api.delete.mockImplementationOnce(async () => {
+      ledger.plan_change = null;
+      return response({ plan_change: null });
+    });
+    await openSubscription();
+    fireEvent.change(screen.getByLabelText('New plan'), { target: { value: 'warehouse_transport' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule plan change' }));
+    expect(await screen.findByText(/Scheduled · Effective date.*2027-01-10/)).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(planEndpoint, {
+      plan_code: 'warehouse_transport', active_warehouse_limit: null, revision: 2,
+    });
+    expect(screen.getByLabelText('Subscription plan')).toHaveValue('warehouse');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel scheduled change' }));
+    expect(await screen.findByRole('button', { name: 'Schedule plan change' })).toBeEnabled();
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(planEndpoint);
+  });
 
   it('creates and copies a trusted link, then reconciles and refreshes the subscription and history', async () => {
     const ledger = wire();

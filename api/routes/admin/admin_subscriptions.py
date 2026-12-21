@@ -10,11 +10,12 @@ from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_vali
 from middleware.auth_middleware import require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
-from services import renewal_payments
+from services import renewal_payments, subscription_plan_changes
 from services.payos_checkout import PayOSError
 from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS
 from services.saas_subscriptions import (
     SubscriptionQuotaRequiresPlan,
+    SubscriptionPlanChangeRequired,
     can_manage_subscriptions,
     list_subscriptions,
     list_tenant_environments,
@@ -100,9 +101,49 @@ def _save_subscription(validated):
         saved = save_subscription(validated.tenant, current, validated.revision, validated.note.strip())
     except SubscriptionQuotaRequiresPlan:
         return jsonify({"error": "warehouse_limit_requires_plan"}), 400
+    except SubscriptionPlanChangeRequired:
+        return jsonify({"error": "schedule_plan_change"}), 409
     if not saved:
         return jsonify({"error": "subscription_conflict"}), 409
     return jsonify({"saved": True})
+
+
+class SchedulePlanChangeRequest(BaseModel, extra="forbid"):
+    plan_code: str
+    active_warehouse_limit: int | None = Field(default=None, strict=True, ge=1, le=MAX_ACTIVE_WAREHOUSE_LIMIT)
+    revision: int = Field(strict=True, ge=1, le=2**53 - 1)
+
+    @field_validator("plan_code")
+    @classmethod
+    def validate_plan_code(cls, value):
+        if value not in SERVICE_PLANS:
+            raise ValueError("Unknown service plan")
+        return value
+
+
+@admin_bp.route("/subscriptions/<tenant>/plan-change", methods=["POST", "DELETE"])
+@require_auth
+@with_db
+def schedule_subscription_plan_change(tenant):
+    if not can_manage_subscriptions():
+        return jsonify({"error": "Permission denied"}), 403
+    if request.method == "DELETE":
+        if not subscription_plan_changes.cancel(tenant):
+            return jsonify({"error": "subscription_conflict"}), 409
+        return jsonify({"plan_change": None})
+    return _schedule_subscription_plan_change(tenant)
+
+
+@validate_body(SchedulePlanChangeRequest)
+def _schedule_subscription_plan_change(tenant, validated):
+    try:
+        change = subscription_plan_changes.schedule(
+            tenant, validated.revision, validated.plan_code,
+            validated.active_warehouse_limit, g.current_user["username"],
+        )
+    except subscription_plan_changes.PlanChangeError as error:
+        return jsonify({"error": str(error)}), 409
+    return jsonify({"plan_change": change}), 200, {"Cache-Control": "no-store"}
 
 
 class RenewalRequest(BaseModel, extra="forbid"):

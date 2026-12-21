@@ -13,17 +13,26 @@ class ServicePlan:
     name: str
     default_active_warehouse_limit: int
     excluded_api_blueprints: tuple[str, ...]
+    delivery_trip_writes: bool = False
 
 
 MAX_ACTIVE_WAREHOUSE_LIMIT = 2**31 - 1
 
 
+WAREHOUSE_EXCLUSIONS = ("dockd", "inbound", "polling", "pos", "snapshot")
 SERVICE_PLANS = {
     "warehouse": ServicePlan(
         code="warehouse",
         name="WMS Kho",
         default_active_warehouse_limit=1,
-        excluded_api_blueprints=("dockd", "inbound", "polling", "pos", "snapshot"),
+        excluded_api_blueprints=WAREHOUSE_EXCLUSIONS,
+    ),
+    "warehouse_transport": ServicePlan(
+        code="warehouse_transport",
+        name="Kho + Vận tải",
+        default_active_warehouse_limit=2,
+        excluded_api_blueprints=WAREHOUSE_EXCLUSIONS,
+        delivery_trip_writes=True,
     ),
 }
 

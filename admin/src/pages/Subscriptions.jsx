@@ -18,6 +18,12 @@ const LABELS = {
     lifecycleSync: 'Đồng bộ lại tenant để áp dụng thay đổi quyền sử dụng.',
     warehouseLimit: 'Hạn mức kho', planDefault: 'Theo gói',
     plan: 'Gói thuê bao', unassigned: 'Chưa gán gói',
+    planChange: 'Đổi gói hoặc giảm hạn mức', nextPlan: 'Gói mới', nextLimit: 'Hạn mức kho mới',
+    effectiveDate: 'Ngày hiệu lực (giờ Việt Nam)', schedulePlan: 'Lên lịch đổi gói',
+    cancelPlan: 'Hủy lịch đổi gói', scheduled: 'Đã lên lịch', awaiting_sync: 'Chờ xác minh đồng bộ', applied: 'Đã áp dụng',
+    planChangePast: 'Ngày gia hạn đã qua. Cập nhật kỳ gia hạn trước khi lên lịch mới.',
+    planChangeRequired: 'Dùng mục Đổi gói hoặc giảm hạn mức để lên lịch thay đổi này.',
+    planChangeNoDiff: 'Chọn gói hoặc hạn mức khác với cấu hình hiện tại.',
     tenant: 'Mã doanh nghiệp', renewal: 'Ngày gia hạn', payment: 'Thanh toán', term: 'Kỳ thuê bao',
     pending: 'Chờ thanh toán', paid: 'Đã thanh toán', failed: 'Thanh toán thất bại',
     expired: 'Quá hạn', due: 'Đến hạn hôm nay', upcoming: 'Đến hạn trong 7 ngày', active: 'Còn hạn', add: 'Thêm doanh nghiệp',
@@ -38,6 +44,12 @@ const LABELS = {
     lifecycleSync: 'Sync the tenant again to apply service access changes.',
     warehouseLimit: 'Warehouse limit', planDefault: 'Plan default',
     plan: 'Subscription plan', unassigned: 'Unassigned',
+    planChange: 'Change plan or reduce limit', nextPlan: 'New plan', nextLimit: 'New warehouse limit',
+    effectiveDate: 'Effective date (Vietnam time)', schedulePlan: 'Schedule plan change',
+    cancelPlan: 'Cancel scheduled change', scheduled: 'Scheduled', awaiting_sync: 'Awaiting runtime verification', applied: 'Applied',
+    planChangePast: 'The renewal date has passed. Update the renewal before scheduling a change.',
+    planChangeRequired: 'Use Change plan or reduce limit to schedule this change.',
+    planChangeNoDiff: 'Choose a different plan or warehouse limit.',
     tenant: 'Company code', renewal: 'Renewal date', payment: 'Payment', term: 'Term',
     pending: 'Pending', paid: 'Paid', failed: 'Payment failed',
     expired: 'Overdue', due: 'Due today', upcoming: 'Due in the next 7 days', active: 'Active', add: 'Add company',
@@ -67,6 +79,75 @@ function subscriptionPath(tenant) {
 function subscriptionForm(row) {
   const { lifecycle: _LIFECYCLE, ...subscription } = row;
   return { ...subscription, note: '' };
+}
+
+function PlanChange({ subscription, change, plans, today, labels, refresh, locked }) {
+  const [planCode, setPlanCode] = useState(subscription.plan_code);
+  const [limit, setLimit] = useState(subscription.active_warehouse_limit ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const { tenant, revision, renewal_date: renewal } = subscription;
+  const pending = change && change.status !== 'applied';
+  const past = renewal < today;
+  const endpoint = `/admin/subscriptions/${encodeURIComponent(tenant)}/plan-change`;
+
+  async function update(cancel) {
+    setSaving(true);
+    setError('');
+    try {
+      const response = cancel ? await api.delete(endpoint) : await api.post(endpoint, {
+        plan_code: planCode, active_warehouse_limit: limit === '' ? null : Number(limit), revision,
+      });
+      if (!response?.ok) {
+        const code = (await response?.json())?.error;
+        setError(code === 'plan_change_no_difference' ? 'planChangeNoDiff'
+          : response?.status === 409 ? 'conflict' : 'saveError');
+      } else if (!await refresh(tenant)) {
+        setError('loadError');
+      }
+    } catch {
+      setError('saveError');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const plan = plans.find(({ code }) => code === (pending ? change.plan_code : planCode));
+  return (
+    <section className="card">
+      <h2>{labels.planChange}</h2>
+      {error && <p role="alert">{labels[error]}</p>}
+      {change && (
+        <p>{labels[change.status]} · {labels.effectiveDate} {change.effective_date}
+          {pending && ` · ${plan?.name ?? change.plan_code} · ${labels.warehouseLimit} ${change.active_warehouse_limit ?? plan?.default_active_warehouse_limit}`}
+        </p>
+      )}
+      {change?.status === 'scheduled' && (
+        <button type="button" className="btn" disabled={saving || locked} onClick={() => update(true)}>
+          {labels.cancelPlan}
+        </button>
+      )}
+      {!pending && (past ? <p>{labels.planChangePast}</p> : (
+        <form onSubmit={(event) => { event.preventDefault(); update(false); }}>
+          <p>{labels.effectiveDate} {renewal}</p>
+          <label className="form-group">{labels.nextPlan}
+            <select className="form-input" value={planCode} disabled={saving || locked} onChange={(event) => {
+              setPlanCode(event.target.value);
+              setLimit('');
+            }}>
+              {plans.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          </label>
+          <label className="form-group">{labels.nextLimit}
+            <input className="form-input" type="number" min={1} max={2147483647} step={1}
+              disabled={saving || locked} placeholder={String(plan?.default_active_warehouse_limit ?? '')}
+              value={limit} onChange={(event) => setLimit(event.target.value)} />
+          </label>
+          <button type="submit" className="btn btn-primary" disabled={saving || locked}>{labels.schedulePlan}</button>
+        </form>
+      ))}
+    </section>
+  );
 }
 
 export default function Subscriptions() {
@@ -118,7 +199,8 @@ export default function Subscriptions() {
     try {
       const response = await api.post('/admin/subscriptions', form);
       if (!response?.ok) {
-        setError(response?.status === 409 ? 'conflict' : 'saveError');
+        const code = response?.status === 409 ? (await response.json())?.error : null;
+        setError(code === 'schedule_plan_change' ? 'planChangeRequired' : response?.status === 409 ? 'conflict' : 'saveError');
         return;
       }
       selectedTenant.current = form.tenant;
@@ -223,6 +305,11 @@ export default function Subscriptions() {
       <RenewalPayment key={tenant} subscription={selectedSubscription} today={data.today}
         refreshSubscription={refreshSubscription} ledgerLoading={pending || saving} />
     )}
+    {selectedSubscription?.plan_code && !selectedSubscription.service_ended && (
+      <PlanChange key={`${tenant}:${selectedSubscription.revision}:${data.plan_change?.status ?? ''}`}
+        subscription={selectedSubscription} change={data.plan_change}
+        plans={plans} today={data.today} labels={labels} refresh={refreshSubscription} locked={pending || saving} />
+    )}
     {form && <form onSubmit={save} className="card">
       <h2>{form.revision ? labels.edit : labels.create}</h2>
       <div className="form-row">
@@ -236,6 +323,7 @@ export default function Subscriptions() {
         <select
           className="form-input"
           value={form.plan_code ?? ''}
+          disabled={Boolean(selectedSubscription?.plan_code)}
           onChange={(event) => setForm({ ...form, plan_code: event.target.value || null })}
         >
           <option value="" disabled={Boolean(data?.subscriptions.find((row) => row.tenant === form.tenant)?.plan_code)}>{labels.unassigned}</option>

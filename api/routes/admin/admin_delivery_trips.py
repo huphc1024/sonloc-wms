@@ -30,6 +30,10 @@ def _enabled():
     return current_app.config.get("WMS_DELIVERY_TRIPS_ENABLED", False)
 
 
+def _can_write():
+    return current_app.config.get("WMS_DELIVERY_TRIP_WRITES", True)
+
+
 def _can(page):
     return g.current_user["role"] == ROLE_ADMIN or page in (g.current_user["allowed_pages"] or [])
 
@@ -38,7 +42,10 @@ def _can(page):
 @require_auth
 def delivery_access():
     allowed = _enabled() and _can("delivery-trips")
-    return jsonify(allowed=allowed, can_settle=allowed and _can("billing"))
+    access = {"allowed": allowed, "can_settle": allowed and _can("billing")}
+    if allowed and not _can_write():
+        access["can_create"] = False
+    return jsonify(access)
 
 
 def _business(*, billing=False):
@@ -51,6 +58,8 @@ def _business(*, billing=False):
                 return jsonify(error="not_found"), 404
             if not _can("delivery-trips") or (billing and not _can("billing")):
                 return jsonify(error="Permission denied"), 403
+            if request.method == "POST" and not _can_write():
+                return jsonify(error="feature_not_in_plan"), 403
             try:
                 result = view(*args, **kwargs)
             except TripError as exc:
@@ -170,9 +179,9 @@ def delivery_detail(trip_id):
         FROM delivery_stops s WHERE s.trip_id=:trip ORDER BY s.stop_id
     """), args).mappings()
     return jsonify(trip=_serialize(trip), stops=[dict(row) for row in stops],
-                   can_dispatch=trip["status"] == "draft",
-                   can_record_delivery=trip["status"] == "dispatched",
-                   can_settle=_can("billing") and trip["status"] == "delivered")
+                   can_dispatch=_can_write() and trip["status"] == "draft",
+                   can_record_delivery=_can_write() and trip["status"] == "dispatched",
+                   can_settle=_can_write() and _can("billing") and trip["status"] == "delivered")
 
 
 @admin_bp.post(PREFIX, strict_slashes=False)

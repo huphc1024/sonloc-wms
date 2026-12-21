@@ -9,11 +9,16 @@ import sqlite3
 
 from flask import current_app, g
 from sqlalchemy import text
+from services.saas_plans import SERVICE_PLANS
 
 from services.subscription_lifecycle import subscription_lifecycle, subscription_today
 
 
 class SubscriptionQuotaRequiresPlan(ValueError):
+    pass
+
+
+class SubscriptionPlanChangeRequired(ValueError):
     pass
 
 
@@ -53,6 +58,15 @@ def initialize_subscription_database(path):
             );
             CREATE INDEX IF NOT EXISTS subscription_history_tenant
                 ON subscription_history(tenant, id DESC);
+            CREATE TABLE IF NOT EXISTS subscription_plan_changes (
+                tenant TEXT PRIMARY KEY REFERENCES subscriptions(tenant),
+                plan_code TEXT NOT NULL,
+                active_warehouse_limit INTEGER CHECK (active_warehouse_limit BETWEEN 1 AND 2147483647),
+                effective_date TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('scheduled','awaiting_sync','applied')),
+                requested_by TEXT NOT NULL,
+                applied_revision INTEGER
+            );
             CREATE TABLE IF NOT EXISTS renewal_payments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 tenant TEXT NOT NULL REFERENCES subscriptions(tenant),
@@ -135,6 +149,7 @@ def list_subscriptions(tenant):
                 "SELECT * FROM subscription_history WHERE tenant = ? ORDER BY id DESC", (tenant,)
             )
         ]
+        change = db.execute("SELECT * FROM subscription_plan_changes WHERE tenant = ?", (tenant,)).fetchone()
     return {
         "subscriptions": [
             {**row, "service_ended": bool(row["service_ended"]), "lifecycle": subscription_lifecycle(
@@ -143,6 +158,7 @@ def list_subscriptions(tenant):
             for row in subscriptions
         ],
         "history": history,
+        "plan_change": dict(change) if change else None,
         "today": today.isoformat(),
     }
 
@@ -162,6 +178,16 @@ def save_subscription(tenant, current, revision, note):
         }
         if current["active_warehouse_limit"] is not None and current["plan_code"] is None:
             raise SubscriptionQuotaRequiresPlan("Assign a plan before setting the warehouse limit.")
+        if row and row["plan_code"] and (
+            current["plan_code"], current["active_warehouse_limit"]
+        ) != (row["plan_code"], row["active_warehouse_limit"]):
+            change = db.execute(
+                "SELECT status FROM subscription_plan_changes WHERE tenant = ?", (tenant,)
+            ).fetchone()
+            if (current["plan_code"] != row["plan_code"]
+                    or effective_warehouse_limit(current) < effective_warehouse_limit(row)
+                    or change and change["status"] != "applied"):
+                raise SubscriptionPlanChangeRequired
         previous = {key: row[key] for key in current} if row else None
         if previous != current:
             db.execute("""
@@ -176,13 +202,20 @@ def save_subscription(tenant, current, revision, note):
                     active_warehouse_limit = excluded.active_warehouse_limit, grace_days = excluded.grace_days,
                     service_ended = excluded.service_ended, revision = excluded.revision
             """, {**current, "tenant": tenant, "revision": revision + 1})
-            db.execute("""
-                INSERT INTO subscription_history (tenant, changed_at, operator, previous, current, note)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                  g.current_user["username"], json.dumps(previous) if previous else None,
-                  json.dumps(current), note))
+            record_subscription_history(db, tenant, g.current_user["username"], previous, current, note)
     return True
+
+
+def effective_warehouse_limit(row):
+    return row["active_warehouse_limit"] or SERVICE_PLANS[row["plan_code"]].default_active_warehouse_limit
+
+
+def record_subscription_history(db, tenant, operator, previous, current, note):
+    db.execute("""
+        INSERT INTO subscription_history (tenant, changed_at, operator, previous, current, note)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (tenant, datetime.now(timezone.utc).isoformat(timespec="seconds"), operator,
+          json.dumps(previous) if previous else None, json.dumps(current), note))
 
 
 def list_tenant_environments(tenant):

@@ -1,10 +1,12 @@
 """Start a provisioned pilot API using its own configuration and assigned plan."""
 
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -125,6 +127,88 @@ finally:
     return 0
 
 
+def run_plan_change(config, registry, tenant, *, verify):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.pool import NullPool
+
+    from services.saas_plans import SERVICE_PLANS
+    from services.saas_subscriptions import effective_warehouse_limit
+    from services.subscription_lifecycle import subscription_today
+    from services.subscription_plan_changes import PlanChangeError, apply, confirm
+
+    def verify_runtime(change):
+        token = os.getenv("WMS_PILOT_VERIFY_TOKEN", "").strip()
+        if not token:
+            raise ValueError("Set WMS_PILOT_VERIFY_TOKEN to a current tenant Admin token.")
+        expected = {
+            "tenant": tenant, "managed": True, "code": change["plan_code"],
+            "active_warehouse_limit": effective_warehouse_limit(change),
+        }
+        try:
+            with closing(HTTPConnection("127.0.0.1", int(config["FLASK_PORT"]), timeout=5)) as connection:
+                connection.request("GET", "/api/admin/system-info", headers={"Authorization": f"Bearer {token}"})
+                response = connection.getresponse()
+                active = json.load(response).get("service_plan") if response.status == 200 else None
+        except (OSError, HTTPException, ValueError, AttributeError):
+            active = None
+        if active != expected:
+            raise PlanChangeError("Running tenant does not report the new plan and quota. Change is awaiting synchronization.")
+
+    def check_usage(resources, connection, current, change):
+        reserved_port = resources.enter_context(socket.socket())
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            reserved_port.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            reserved_port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            reserved_port.bind(("127.0.0.1", int(config["FLASK_PORT"])))
+            reserved_port.listen(1)
+        except OSError:
+            raise PlanChangeError("Stop the local tenant API and free its port before applying the plan change.") from None
+        connection.execute(text("SET LOCAL lock_timeout = '5s'"))
+        if connection.scalar(text("SELECT current_database()")) != f"wms_pilot_{tenant}":
+            raise PlanChangeError("Connected database does not match the selected tenant.")
+        connection.execute(text("LOCK TABLE warehouses IN SHARE MODE"))
+        active = connection.scalar(text("SELECT count(*) FROM warehouses WHERE is_active IS TRUE"))
+        limit = effective_warehouse_limit(change)
+        if active > limit:
+            raise PlanChangeError(f"Plan change deferred: {active} active warehouses, target limit {limit}.")
+        current_delivery = SERVICE_PLANS[current["plan_code"]].delivery_trip_writes
+        target_delivery = SERVICE_PLANS[change["plan_code"]].delivery_trip_writes
+        if current_delivery == target_delivery:
+            return
+        if not connection.scalar(text("SELECT to_regclass('public.delivery_trips') IS NOT NULL")):
+            if target_delivery:
+                raise PlanChangeError("Apply migration 102 before assigning the transport plan.")
+            return
+        if current_delivery:
+            connection.execute(text("LOCK TABLE delivery_trips IN SHARE MODE"))
+            if connection.scalar(text("SELECT EXISTS (SELECT 1 FROM delivery_trips WHERE status <> 'settled')")):
+                raise PlanChangeError("Plan change deferred: delivery trips still require completion or settlement.")
+
+    uri = registry.resolve().as_uri() + "?mode=rw"
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            if verify:
+                status = confirm(db, tenant, verify_runtime)
+            else:
+                engine = create_engine(config["DATABASE_URL"], poolclass=NullPool, connect_args={"connect_timeout": 5})
+                try:
+                    with ExitStack() as resources, engine.begin() as connection:
+                        status = apply(db, tenant, lambda current, change: check_usage(resources, connection, current, change),
+                                       subscription_today())
+                finally:
+                    engine.dispose()
+    except sqlite3.Error:
+        raise ValueError("Cannot update the plan change in the operator registry.") from None
+    except SQLAlchemyError:
+        raise ValueError("Cannot check usage in the tenant database. The plan change remains pending.") from None
+    print(f"Tenant {tenant}: {status}.", flush=True)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
@@ -133,13 +217,18 @@ def main():
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check-plan", action="store_true", help="Validate the assigned plan and exit without starting API.")
     checks.add_argument("--verify-plan", action="store_true", help="Check the running Compose API without restarting it.")
+    checks.add_argument("--apply-plan-change", action="store_true", help="Check tenant usage and apply the due plan change to the registry.")
+    checks.add_argument("--verify-plan-change", action="store_true", help="Confirm the assigned plan against the running local API.")
     args = parser.parse_args()
     if not args.config.is_file():
         parser.error("Pilot configuration file does not exist.")
     if args.verify_plan and not args.compose:
         parser.error("--verify-plan requires --compose.")
-    if args.subscriptions_db is None and (args.check_plan or args.compose):
-        parser.error("--check-plan and --compose require --subscriptions-db.")
+    change_mode = args.apply_plan_change or args.verify_plan_change
+    if change_mode and args.compose:
+        parser.error("Plan-change commands use the local tenant API.")
+    if args.subscriptions_db is None and (args.check_plan or args.compose or change_mode):
+        parser.error("Plan checks, plan changes and Compose require --subscriptions-db.")
     config = dotenv_values(args.config, interpolate=False)
     required = REQUIRED if args.compose else REQUIRED | {"FLASK_PORT"}
     if any(not config.get(key) for key in required):
@@ -148,6 +237,8 @@ def main():
     if args.subscriptions_db is not None:
         try:
             tenant, plan, revision, quota, lifecycle = resolve_subscription(config, args.subscriptions_db)
+            if change_mode:
+                return run_plan_change(config, args.subscriptions_db, tenant, verify=args.verify_plan_change)
         except ValueError as error:
             parser.error(str(error))
         entitlements = {

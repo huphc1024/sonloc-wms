@@ -74,6 +74,16 @@ def test_feature_off_and_roles(client, auth_headers, db, app, monkeypatch):
         assert client.get(EXPORT, headers=headers).status_code == 403
 
 
+def test_reduced_plan_keeps_trip_history_without_trip_writes(client, auth_headers, db, app, monkeypatch):
+    monkeypatch.setitem(app.config, "WMS_DELIVERY_TRIP_WRITES", False)
+    assert client.get(BASE + "/access", headers=auth_headers).json == {
+        "allowed": True, "can_settle": True, "can_create": False,
+    }
+    assert client.get(BASE, headers=auth_headers).status_code == 200
+    assert client.get(EXPORT, headers=auth_headers).status_code == 200
+    assert client.post(BASE, headers=auth_headers, json={}).json == {"error": "feature_not_in_plan"}
+
+
 def test_existing_permissions_editor_grants_delivery_and_billing(client, auth_headers, db):
     staff = operator(db, pages=())
     uid = db.execute(text("SELECT max(user_id) FROM users")).scalar_one()

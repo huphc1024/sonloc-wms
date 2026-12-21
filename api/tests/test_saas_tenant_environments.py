@@ -11,6 +11,7 @@ import models.database
 from routes.admin import admin_bp
 from services.auth_service import generate_token
 from services.saas_subscriptions import initialize_subscription_database
+from services import subscription_plan_changes
 
 
 @pytest.fixture
@@ -107,12 +108,19 @@ def test_subscription_plan_catalog_requires_operator(console):
     response = client.get(endpoint, headers=operator)
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.get_json() == {"plans": [{
+    assert response.get_json()["plans"] == [{
         "code": "warehouse",
         "name": "WMS Kho",
         "default_active_warehouse_limit": 1,
         "excluded_api_blueprints": ["dockd", "inbound", "polling", "pos", "snapshot"],
-    }]}
+        "delivery_trip_writes": False,
+    }, {
+        "code": "warehouse_transport",
+        "name": "Kho + Vận tải",
+        "default_active_warehouse_limit": 2,
+        "excluded_api_blueprints": ["dockd", "inbound", "polling", "pos", "snapshot"],
+        "delivery_trip_writes": True,
+    }]
 
 
 def test_subscription_lifecycle_preserves_legacy_access_and_tracks_reactivation(console, monkeypatch):
@@ -212,11 +220,59 @@ def test_saves_and_resets_warehouse_quota_with_revision_history(console):
     assert retained["active_warehouse_limit"] == 2
     retained.pop("lifecycle")
 
-    assert client.post(endpoint, headers=operator, json={**retained, "active_warehouse_limit": None}).status_code == 200
+    response = client.post(endpoint, headers=operator, json={**retained, "active_warehouse_limit": None})
+    assert response.status_code == 409
+    assert response.json["error"] == "schedule_plan_change"
     result = client.get(endpoint + "?tenant=alpha", headers=operator).json
-    assert result["subscriptions"][0]["active_warehouse_limit"] is None
-    assert result["history"][0]["previous"]["active_warehouse_limit"] == 2
-    assert result["history"][0]["current"]["active_warehouse_limit"] is None
+    assert result["subscriptions"][0]["active_warehouse_limit"] == 2
+
+
+def test_plan_change_is_due_and_preflight_checked_then_records_one_application(console, monkeypatch):
+    client, operator, customer_admin = console
+    monkeypatch.setattr(subscription_plan_changes, "subscription_today", lambda: date(2027, 1, 1))
+    endpoint = "/api/admin/subscriptions"
+    for tenant, revision in (("alpha", 1), ("beta", 0)):
+        assert client.post(endpoint, headers=operator, json={
+            "tenant": tenant, "plan_code": "warehouse_transport", "renewal_date": "2027-01-10",
+            "payment_status": "paid", "revision": revision,
+        }).status_code == 200
+    change_url = endpoint + "/alpha/plan-change"
+    payload = {"plan_code": "warehouse", "revision": 2}
+    assert client.post(change_url, headers=customer_admin, json=payload).status_code == 403
+    assert client.post(change_url, headers=operator, json=payload).json["plan_change"]["effective_date"] == "2027-01-10"
+    assert client.delete(change_url, headers=customer_admin).status_code == 403
+    assert client.delete(change_url, headers=operator).json == {"plan_change": None}
+    change = client.post(change_url, headers=operator, json=payload).json["plan_change"]
+    assert client.post(change_url, headers=operator, json=payload).json["plan_change"] == change
+    assert client.post(change_url, headers=operator, json={**payload, "active_warehouse_limit": 2}).status_code == 409
+
+    def blocked(*_):
+        raise subscription_plan_changes.PlanChangeError("open shipments")
+
+    path = client.application.config["WMS_SAAS_DATABASE"]
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        apply = subscription_plan_changes.apply
+        confirm = subscription_plan_changes.confirm
+        with pytest.raises(subscription_plan_changes.PlanChangeError, match="due on"):
+            apply(db, "alpha", blocked, date(2027, 1, 9))
+        with pytest.raises(subscription_plan_changes.PlanChangeError, match="open shipments"):
+            apply(db, "alpha", blocked, date(2027, 1, 10))
+        assert apply(db, "alpha", lambda *_: None, date(2027, 1, 10)) == "awaiting_sync"
+        assert apply(db, "alpha", blocked, date(2027, 1, 10)) == "awaiting_sync"
+        assert client.delete(change_url, headers=operator).status_code == 409
+        with pytest.raises(subscription_plan_changes.PlanChangeError):
+            confirm(db, "alpha", blocked)
+        assert subscription_plan_changes.get_change(db, "alpha")["status"] == "awaiting_sync"
+        assert confirm(db, "alpha", lambda _: None) == "applied"
+        assert confirm(db, "alpha", blocked) == "applied"
+
+    result = client.get(endpoint + "?tenant=alpha", headers=operator).json
+    alpha, beta = result["subscriptions"]
+    assert (alpha["plan_code"], alpha["revision"]) == ("warehouse", 3)
+    assert (beta["plan_code"], beta["revision"]) == ("warehouse_transport", 1)
+    assert len(result["history"]) == 2
+    assert result["plan_change"]["status"] == "applied"
 
 
 def test_tracks_versions_without_changing_subscription(console):

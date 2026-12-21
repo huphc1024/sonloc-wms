@@ -159,7 +159,7 @@ def create_app():
     plan_code = os.getenv("WMS_SERVICE_PLAN", "").strip()
     plan = SERVICE_PLANS.get(plan_code)
     if plan_code and plan is None:
-        raise RuntimeError("WMS_SERVICE_PLAN must be warehouse or unset")
+        raise RuntimeError("WMS_SERVICE_PLAN must be a supported plan or unset")
     managed_pilot = os.getenv("WMS_PILOT_MANAGED") == "1"
     pilot_tenant = os.getenv("WMS_PILOT_TENANT", "") if managed_pilot else None
     if managed_pilot:
@@ -184,7 +184,8 @@ def create_app():
             raise RuntimeError("Connected database does not match WMS_PILOT_TENANT.")
 
     app.config.update(WMS_PILOT_TENANT=pilot_tenant, WMS_PILOT_MANAGED=managed_pilot,
-                      WMS_SERVICE_PLAN=plan.code if plan else None)
+                      WMS_SERVICE_PLAN=plan.code if plan else None,
+                      WMS_DELIVERY_TRIP_WRITES=not managed_pilot or plan.delivery_trip_writes)
 
     subscription_policy = os.getenv("WMS_SUBSCRIPTION_POLICY", "")
     if managed_pilot and subscription_policy:

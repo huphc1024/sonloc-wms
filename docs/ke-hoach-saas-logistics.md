@@ -56,15 +56,23 @@ Tách dữ liệu hoặc worker sang máy chủ riêng khi tải đo được, y
 
 Mô hình quản trị tối thiểu gồm **doanh nghiệp, môi trường, gói, quyền tính năng, thuê bao và lịch sử thay đổi**. Tách **phí thuê bao TP Flow thu từ doanh nghiệp** khỏi **cước kho hoặc cước vận tải doanh nghiệp đối soát với đối tác**. Dùng dịch vụ billing hiện có cho cước nghiệp vụ sau khi kiểm tra bảng giá và sự kiện phát sinh.
 
-### Đề xuất đổi gói và giảm hạn mức kho
+### Đổi gói và giảm hạn mức kho
 
-Runtime hiện chỉ có gói `warehouse` với hạn mức kho mặc định và mức ghi đè theo thuê bao. Màn Tổng quan dịch vụ hiển thị số kho đang hoạt động và hạn mức đang áp dụng. Launcher đọc gói từ sổ thuê bao khi khởi động. API kho chặn tạo hoặc kích hoạt thêm khi đã chạm hạn mức.
+Danh mục có **WMS Kho** (`warehouse`, mặc định 1 kho) và **Kho + Vận tải** (`warehouse_transport`, mặc định 2 kho). Gói Vận tải cấp quyền ghi chuyến khi tenant bật `WMS_DELIVERY_TRIPS_ENABLED=1` và đã áp migration `102`. Hai gói giữ cùng phạm vi API tích hợp. Màn Tổng quan dịch vụ hiển thị số kho đang hoạt động và hạn mức đang áp dụng. API kho chặn tạo hoặc kích hoạt thêm khi chạm hạn mức.
 
-- **Thời điểm áp dụng.** Đề xuất đổi gói hoặc giảm hạn mức vào đầu kỳ gia hạn tiếp theo theo giờ Việt Nam. Operator ghi ngày hiệu lực, hạn mức cũ/mới và tính năng bị rút trong yêu cầu đã duyệt. Ở đợt đầu, operator áp dụng thủ công tại thời điểm đó.
-- **Điều kiện hạ gói.** Ngay trước khi áp dụng, kiểm tra số kho đang hoạt động và hồ sơ còn mở thuộc tính năng sẽ bị rút. Nếu vượt hạn mức mới hoặc còn hồ sơ chưa xử lý, giữ gói hiện hành và hoãn thay đổi. Chủ kho xử lý hồ sơ và chọn kho cần ngừng hoạt động theo quy trình hiện có. Lịch sử và quyền tra cứu của phạm vi đã thỏa thuận được giữ lại.
-- **Đồng bộ và xác nhận.** Operator lưu revision mới sau khi kiểm tra lại mức sử dụng, rồi đồng bộ tenant và đối chiếu gói, hạn mức cùng các chức năng bị rút. Nếu đồng bộ lỗi, ghi trạng thái chưa áp dụng và đối chiếu revision đang chạy trước khi thử lại. Áp dụng lại cùng yêu cầu cần giữ nguyên một lần ghi thay đổi.
+- **Lên lịch.** Trong **Thuê bao**, chọn tenant rồi dùng **Đổi gói hoặc giảm hạn mức**. Ngày hiệu lực lấy từ ngày gia hạn của hồ sơ khi lên lịch, theo giờ Việt Nam. Có thể hủy khi trạng thái là **Đã lên lịch**.
+- **Kiểm tra trước khi áp.** Khi đến ngày hiệu lực, Ops dừng API local của tenant và giữ các nguồn ghi khác tạm ngừng trong lúc chuyển cấu hình. Lệnh áp dụng hoãn nếu số kho đang hoạt động vượt hạn mức mới hoặc khi hạ từ Vận tải còn chuyến chưa chốt. Gói hiện hành giữ nguyên nếu kiểm tra không đạt. Sau khi hạ gói, các chuyến cũ vẫn xem, in POD và xuất bảng kê theo quyền sẵn có nếu cờ chuyến giao còn bật.
+- **Đồng bộ và xác nhận.** Lệnh áp dụng ghi gói mới vào sổ thuê bao đúng một lần và đặt trạng thái **Chờ xác minh đồng bộ**. Ops khởi động lại tenant rồi xác minh gói và hạn mức từ API đang chạy. Khi đồng bộ lỗi hoặc API còn báo gói cũ, yêu cầu tiếp tục chờ và có thể xác minh lại sau khi khởi động thành công.
 
-Ca nghiệm thu tối thiểu dùng Alpha có 2 kho hoạt động và Beta làm đối chứng. Giảm Alpha từ 2 xuống 1 phải hoãn khi cả hai kho còn hoạt động. Sau khi Alpha giảm còn 1 kho và hoàn tất hồ sơ liên quan, hạn mức 1 có thể áp dụng. Tạo hoặc kích hoạt kho thứ hai bị từ chối với `warehouse_limit_reached`. Beta giữ nguyên ở mọi bước. Thử thêm trường hợp đồng bộ thất bại và thử lại cùng revision. Trước khi làm luồng đổi gói, chủ nghiệp vụ cần duyệt gói thứ hai và xác nhận chính sách này.
+Cách chạy trên host dùng launcher hiện hành. Gán `$tenantConfig` và `$registry` bằng đường dẫn cấu hình tenant và sổ thuê bao. Đặt `WMS_PILOT_VERIFY_TOKEN` trong phiên xác minh bằng token Admin của tenant.
+
+```powershell
+python scripts/start-wms-pilot.py $tenantConfig --subscriptions-db $registry --apply-plan-change
+python scripts/start-wms-pilot.py $tenantConfig --subscriptions-db $registry
+python scripts/start-wms-pilot.py $tenantConfig --subscriptions-db $registry --verify-plan-change
+```
+
+Chạy lệnh xác minh ở phiên khác sau khi API khởi động. Ca nghiệm thu tối thiểu gồm Alpha từ 2 về 1 kho, hoãn khi còn 2 kho hoặc chuyến chưa chốt, Beta giữ nguyên, thử lại không tăng revision lần hai và xác minh thất bại khi runtime còn báo hạn mức cũ.
 
 ## 4. Lộ trình và nghiệm thu
 

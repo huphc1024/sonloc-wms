@@ -52,7 +52,7 @@ function CsvExport() {
   );
 }
 
-function TripList({ canSettle }) {
+function TripList({ canSettle, canCreate }) {
   const { t } = useLocale();
   const [searchDraft, setSearchDraft] = useState('');
   const [filters, setFilters] = useState({ page: 1, q: '', status: '' });
@@ -78,7 +78,7 @@ function TripList({ canSettle }) {
   return (
     <>
       <PageHeader title={t('nav.deliveryTrips')}>
-        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>{t('deliveryTrips.create')}</button>
+        {canCreate && <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>{t('deliveryTrips.create')}</button>}
       </PageHeader>
       <form className="filter-bar" onSubmit={(event) => {
         event.preventDefault();
@@ -123,7 +123,7 @@ function TripList({ canSettle }) {
 export default function DeliveryTrips() {
   const access = useOutletContext();
   const { t } = useLocale();
-  if (access?.allowed) return <TripList canSettle={access.can_settle} />;
+  if (access?.allowed) return <TripList canSettle={access.can_settle} canCreate={access.can_create !== false} />;
   return (
     <>
       <PageHeader title={t('nav.deliveryTrips')} />
