@@ -149,6 +149,38 @@ describe('Delivery trips Admin', () => {
     expect(api.post).toHaveBeenNthCalledWith(2, `${root}/1/dispatch`, {});
   });
 
+  it('prints the upcoming and recorded PODs without saving a delivery', async () => {
+    const { stop } = wire({ status: 'dispatched', canSettle: false });
+    stop.delivered_packages = 8;
+    stop.delivery_address = '<img src=x>';
+    stop.attempts.push({
+      delivered_packages: 8, pod_reference: 'POD-8', exception_reason: 'Deliver two later',
+      created_at: '2026-12-18T08:00:00Z',
+    });
+    opening();
+    const detail = await openDetail();
+
+    function printSheet(button) {
+      fireEvent.click(button);
+      const frame = document.getElementById('delivery-pod-print-frame');
+      const sheet = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
+      const print = vi.spyOn(frame.contentWindow, 'print').mockImplementation(() => {});
+      fireEvent.load(frame);
+      expect(print).toHaveBeenCalledOnce();
+      frame.contentWindow.dispatchEvent(new Event('afterprint'));
+      expect(frame).not.toBeInTheDocument();
+      return (key) => sheet.querySelector(`[data-value="${key}"]`).textContent;
+    }
+
+    const upcoming = printSheet(detail.getByRole('button', { name: 'Print POD', exact: true }));
+    expect(['order', 'attempt', 'before', 'delivered', 'after'].map(upcoming)).toEqual(['SO-021', '2', '2', '', '']);
+    expect(upcoming('address')).toBe('<img src=x>');
+    const recorded = printSheet(detail.getByRole('button', { name: 'Print POD for SO-021, attempt 1' }));
+    expect(['reference', 'before', 'delivered', 'after', 'reason'].map(recorded))
+      .toEqual(['POD-8', '10', '8', '2', 'Deliver two later']);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('records 8 and then 2 packages, requires POD and a reason, and settles once delivered', async () => {
     wire({ status: 'dispatched' });
     opening();

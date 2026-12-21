@@ -3,6 +3,7 @@ import { api } from '../../api.js';
 import Modal from '../../components/Modal.jsx';
 import { useLocale } from '../../i18n/locale.jsx';
 import { FareFields } from './CreateTrip.jsx';
+import { printDeliveryPod } from './printPod.js';
 import { integer, tripUrl, useTripRead, useTripWrite } from './requests.js';
 
 export const TRIP_STATUSES = {
@@ -24,18 +25,45 @@ function stamp(value, locale) {
     ? date.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—';
 }
 
-function Stop({ stop, canRecord, save, disabled, setError }) {
+function Stop({ trip, stop, canRecord, save, disabled, setError }) {
   const { t, locale } = useLocale();
   const [qty, setQty] = useState('');
   const [pod, setPod] = useState('');
   const [reason, setReason] = useState('');
+  const attempts = stop.attempts ?? [];
   const remaining = stop.planned_packages - stop.delivered_packages;
+
+  function printPod(index = attempts.length) {
+    const attempt = attempts[index];
+    const before = stop.planned_packages - attempts.slice(0, index)
+      .reduce((total, row) => total + row.delivered_packages, 0);
+    printDeliveryPod({
+      trip: trip.trip_number,
+      order: stop.so_number,
+      warehouse: trip.warehouse_code,
+      carrier: [trip.carrier_name, trip.vehicle_plate].filter(Boolean).join(' / '),
+      address: stop.delivery_address,
+      attempt: index + 1,
+      reference: attempt ? attempt.pod_reference : pod.trim(),
+      time: attempt?.created_at && stamp(attempt.created_at, 'vi'),
+      before,
+      delivered: attempt?.delivered_packages,
+      after: attempt && before - attempt.delivered_packages,
+      reason: attempt?.exception_reason,
+    });
+  }
+
   return (
     <section className="section">
       <h3 className="section-title">{stop.so_number}</h3>
       <p>{stop.delivery_address || '—'}</p>
       <p>{t('deliveryTrips.stopProgress', { done: stop.delivered_packages, total: stop.planned_packages, remaining })}</p>
-      {(stop.attempts?.length > 0) && (
+      {remaining > 0 && (canRecord || trip.status === 'draft') && (
+        <button type="button" className="btn" disabled={disabled} onClick={() => printPod()}>
+          {t('deliveryTrips.printPod')}
+        </button>
+      )}
+      {attempts.length > 0 && (
         <table className="lines-table">
           <thead>
             <tr>
@@ -44,14 +72,21 @@ function Stop({ stop, canRecord, save, disabled, setError }) {
               <th>{t('deliveryTrips.deliveryReason')}</th>
               <th>{t('deliveryTrips.recordedBy')}</th>
               <th>{t('deliveryTrips.recordedAt')}</th>
+              <th scope="col">{t('deliveryTrips.printPod')}</th>
             </tr>
           </thead>
           <tbody>
-            {stop.attempts.map((attempt, index) => (
+            {attempts.map((attempt, index) => (
               <tr key={attempt.attempt_id ?? index}>
                 <td>{attempt.delivered_packages}</td><td>{attempt.pod_reference || '—'}</td>
                 <td>{attempt.exception_reason || '—'}</td><td>{attempt.recorded_by || '—'}</td>
                 <td>{stamp(attempt.created_at, locale)}</td>
+                <td>
+                  <button type="button" className="btn" disabled={disabled} onClick={() => printPod(index)}
+                    aria-label={t('deliveryTrips.printPodAttempt', { attempt: index + 1, order: stop.so_number })}>
+                    {t('deliveryTrips.printPod')}
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -234,7 +269,7 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
             </button>
           )}
           {detail.stops.map((stop) => (
-            <Stop key={stop.stop_id} stop={stop} disabled={disabled} save={save} setError={setError}
+            <Stop key={stop.stop_id} trip={trip} stop={stop} disabled={disabled} save={save} setError={setError}
               canRecord={detail.can_record_delivery && trip.status === 'dispatched'} />
           ))}
           {canSettle && (
