@@ -56,6 +56,16 @@ Tách dữ liệu hoặc worker sang máy chủ riêng khi tải đo được, y
 
 Mô hình quản trị tối thiểu gồm **doanh nghiệp, môi trường, gói, quyền tính năng, thuê bao và lịch sử thay đổi**. Tách **phí thuê bao TP Flow thu từ doanh nghiệp** khỏi **cước kho hoặc cước vận tải doanh nghiệp đối soát với đối tác**. Dùng dịch vụ billing hiện có cho cước nghiệp vụ sau khi kiểm tra bảng giá và sự kiện phát sinh.
 
+### Đề xuất đổi gói và giảm hạn mức kho
+
+Runtime hiện chỉ có gói `warehouse` với hạn mức kho mặc định và mức ghi đè theo thuê bao. Màn Tổng quan dịch vụ hiển thị số kho đang hoạt động và hạn mức đang áp dụng. Launcher đọc gói từ sổ thuê bao khi khởi động. API kho chặn tạo hoặc kích hoạt thêm khi đã chạm hạn mức.
+
+- **Thời điểm áp dụng.** Đề xuất đổi gói hoặc giảm hạn mức vào đầu kỳ gia hạn tiếp theo theo giờ Việt Nam. Operator ghi ngày hiệu lực, hạn mức cũ/mới và tính năng bị rút trong yêu cầu đã duyệt. Ở đợt đầu, operator áp dụng thủ công tại thời điểm đó.
+- **Điều kiện hạ gói.** Ngay trước khi áp dụng, kiểm tra số kho đang hoạt động và hồ sơ còn mở thuộc tính năng sẽ bị rút. Nếu vượt hạn mức mới hoặc còn hồ sơ chưa xử lý, giữ gói hiện hành và hoãn thay đổi. Chủ kho xử lý hồ sơ và chọn kho cần ngừng hoạt động theo quy trình hiện có. Lịch sử và quyền tra cứu của phạm vi đã thỏa thuận được giữ lại.
+- **Đồng bộ và xác nhận.** Operator lưu revision mới sau khi kiểm tra lại mức sử dụng, rồi đồng bộ tenant và đối chiếu gói, hạn mức cùng các chức năng bị rút. Nếu đồng bộ lỗi, ghi trạng thái chưa áp dụng và đối chiếu revision đang chạy trước khi thử lại. Áp dụng lại cùng yêu cầu cần giữ nguyên một lần ghi thay đổi.
+
+Ca nghiệm thu tối thiểu dùng Alpha có 2 kho hoạt động và Beta làm đối chứng. Giảm Alpha từ 2 xuống 1 phải hoãn khi cả hai kho còn hoạt động. Sau khi Alpha giảm còn 1 kho và hoàn tất hồ sơ liên quan, hạn mức 1 có thể áp dụng. Tạo hoặc kích hoạt kho thứ hai bị từ chối với `warehouse_limit_reached`. Beta giữ nguyên ở mọi bước. Thử thêm trường hợp đồng bộ thất bại và thử lại cùng revision. Trước khi làm luồng đổi gói, chủ nghiệp vụ cần duyệt gói thứ hai và xác nhận chính sách này.
+
 ## 4. Lộ trình và nghiệm thu
 
 | Đợt | Phạm vi triển khai | Nghiệm thu |
