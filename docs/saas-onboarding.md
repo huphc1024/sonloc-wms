@@ -48,6 +48,8 @@ python scripts/check-wms-tenants.py --registry $registry --root $provisionRoot
 
 Task Windows chạy mỗi 15 phút bằng danh tính Ops có quyền đọc thư mục cấu hình riêng, đọc/ghi sổ SQLite và chạy bằng quyền đăng nhập theo lô. Tác vụ kiểm các môi trường đã bàn giao ở trạng thái Sẵn sàng. Console tự tải lại mỗi phút. Cột **Cảnh báo** hiển thị lỗi kết nối hoặc xác minh, lệch gói/hạn mức, thiếu lượt kiểm tra trong 45 phút, mốc sao lưu thiếu, cảnh báo sớm từ 18 giờ và quá hạn từ 24 giờ. Cảnh báo hết khi quan sát mới hoặc mốc sao lưu mới đáp ứng điều kiện. Xem lịch sao lưu và mục tiêu phục hồi trong [runbook sao lưu và khôi phục](tp-flow-pilot-backup-restore.md#4-rpo-rto-và-rollback).
 
+Trên máy thử bị giới hạn quyền, thêm `-Interactive` khi đăng ký lịch giám sát hoặc sao lưu. Windows chỉ có thể kích hoạt lịch này khi tài khoản chạy job đang đăng nhập và chính sách máy cho phép chạy tác vụ. Khi cần kiểm tra ngay trong phiên hiện tại, chạy trực tiếp lệnh Python ở trên. Mốc kiểm tra vẫn được ghi vào console.
+
 ## Tiêu chí nghiệm thu
 
 - Tài khoản operator mới đặt được yêu cầu. Retry tạo đúng một môi trường và một thuê bao.

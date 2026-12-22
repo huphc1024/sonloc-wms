@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string] $Registry,
     [Parameter(Mandatory = $true)][string] $ProvisionRoot,
     [string] $Python = "python",
-    [string] $TaskName = "TP Flow - Tenant Monitoring"
+    [string] $TaskName = "TP Flow - Tenant Monitoring",
+    [switch] $Interactive
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +21,7 @@ $arguments = '"{0}" --registry "{1}" --root "{2}"' -f $runner, $registryPath, (J
 $action = New-ScheduledTaskAction -Execute $pythonPath -Argument $arguments
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType S4U
+$logonType = if ($Interactive) { "Interactive" } else { "S4U" }
+$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType $logonType -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
