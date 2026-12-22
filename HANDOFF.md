@@ -112,6 +112,8 @@ Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và 
 
 **Host nghiệm thu thử đã xác nhận.** Chủ dự án chọn máy Windows hiện tại `phuoclh-lap1`. Số đo 15,313 giây ở trên là kết quả trên host thử đã chọn. Hai script S4U bị từ chối `0x80070005`. Lượt kiểm tra riêng bằng `schtasks /Create /NP` cũng trả Access is denied và không tạo task. Chưa có bằng chứng lịch chạy khi đăng xuất. Cần quyền đăng ký tác vụ không phụ thuộc phiên đăng nhập và quyền đăng nhập theo lô cho tài khoản Ops để hoàn tất bước này. [Kết quả kiểm tra dòng lệnh](outputs/tmp/rto-local-5ye61a5v/scheduler-np.json)
 
+**Chế độ quyền thường trên máy công ty.** `a814321` thêm `-Interactive` cho script giám sát với quyền Limited. Script sao lưu đã có chế độ Interactive. Windows đăng ký và tự chạy phép thử ngắn theo trigger 15 phút, mã thoát 0. Với job giám sát thật trên sổ tenant giả, Windows đã kích hoạt tiến trình nhưng tác vụ còn Running (`267009`) lúc hết thời gian chờ thử, chưa xác nhận job ghi kết quả. Tác vụ thử đã gỡ. Chạy lệnh Python trực tiếp trong phiên vẫn là đường đã nghiệm thu. Lịch khi đăng xuất còn mở và chính sách máy giữ nguyên. [Phép thử trigger](outputs/tmp/rto-local-5ye61a5v/scheduler-interactive.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
