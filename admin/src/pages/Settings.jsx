@@ -6,6 +6,7 @@ import Modal from '../components/Modal.jsx';
 import { useDirtyFormGuard } from '../hooks/useDirtyFormGuard.js';
 import { useLocale } from '../i18n/locale.jsx';
 import RichText from '../i18n/RichText.jsx';
+import { percentageToBps } from '../utils/discount.js';
 
 export default function Settings() {
   const { t } = useLocale();
@@ -53,6 +54,7 @@ export default function Settings() {
       api.get('/admin/settings/pos_activity_enabled'),
       api.get('/admin/settings/fraud_review_billing_shipping'),
       api.get('/admin/settings/dashboard_bubble_origins'),
+      api.get('/admin/settings/freight_discount_bps'),
     ]).then(async (responses) => {
       const initial = {};
       for (const res of responses) {
@@ -84,6 +86,7 @@ export default function Settings() {
       // by default so the dashboard surfaces no channels until an operator
       // adds them; the dashboard endpoint reads the same key.
       if (!('dashboard_bubble_origins' in initial)) initial.dashboard_bubble_origins = '[]';
+      initial.freight_discount_bps = String(Number(initial.freight_discount_bps ?? 0) / 100);
       setSavedSettings({ ...initial });
       setDraftSettings({ ...initial });
     });
@@ -141,10 +144,15 @@ export default function Settings() {
   }
 
   async function saveSettings() {
+    const rate = percentageToBps(draftSettings.freight_discount_bps ?? '0');
+    if (rate == null) {
+      setSettingsError(t('renewalPayment.discountInvalid'));
+      return;
+    }
     setSettingsSaving(true);
     setSettingsError('');
     setSettingsSuccess('');
-    const res = await api.put('/admin/settings', { settings: draftSettings });
+    const res = await api.put('/admin/settings', { settings: { ...draftSettings, freight_discount_bps: String(rate) } });
     if (res?.ok) {
       setSavedSettings({ ...draftSettings });
       setSettingsSuccess('Settings saved');
@@ -203,6 +211,11 @@ export default function Settings() {
       {/* Fulfillment Workflow */}
       <div className="settings-section">
         <h3>{t('settings.fulfillmentWorkflow')}</h3>
+        <label className="form-group">{t('deliveryTrips.defaultDiscount')}
+          <input className="form-input" type="number" min={0} max={100} step="0.01"
+            value={draftSettings.freight_discount_bps ?? ''}
+            onChange={(event) => updateDraft('freight_discount_bps', event.target.value)} />
+        </label>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0' }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
             <input

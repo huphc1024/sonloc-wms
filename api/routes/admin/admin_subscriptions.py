@@ -11,6 +11,7 @@ from middleware.auth_middleware import require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
 from services import renewal_payments, subscription_plan_changes
+from services.discounts import DiscountRate
 from services.payos_checkout import PayOSError
 from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS
 from services.saas_subscriptions import (
@@ -151,6 +152,27 @@ class RenewalRequest(BaseModel, extra="forbid"):
     amount_vnd: int = Field(strict=True, gt=0, le=2**53 - 1)
     next_renewal_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+    discount_bps: DiscountRate | None = None
+
+
+class RenewalDiscountPolicy(BaseModel, extra="forbid"):
+    discount_bps: DiscountRate
+
+
+@admin_bp.put("/subscriptions/<tenant>/renewal-discount")
+@require_auth
+@with_db
+def update_renewal_discount(tenant):
+    if not can_manage_subscriptions():
+        return jsonify({"error": "Permission denied"}), 403
+    return _save_renewal_discount(tenant)
+
+
+@validate_body(RenewalDiscountPolicy)
+def _save_renewal_discount(tenant, validated):
+    if not renewal_payments.save_discount_policy(tenant, validated.discount_bps):
+        return jsonify({"error": "not_found"}), 404
+    return jsonify({"discount_policy_bps": validated.discount_bps})
 
 
 @with_db
@@ -179,7 +201,8 @@ def renewal_payment(tenant, reconcile=False):
                 fields = RenewalRequest.model_validate(body)
                 renewal = date.fromisoformat(fields.next_renewal_date).isoformat()
                 renewal_payments.start(provider, tenant, fields.amount_vnd, renewal,
-                                       fields.revision, g.current_user["username"])
+                                       fields.revision, g.current_user["username"], rate=fields.discount_bps,
+                                       use_discount="discount_bps" in fields.model_fields_set)
         except renewal_payments.PaymentConflict:
             return jsonify({"error": "payment_conflict"}), 409
         except ValueError:

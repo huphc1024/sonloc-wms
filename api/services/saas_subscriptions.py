@@ -90,6 +90,10 @@ def initialize_subscription_database(path):
             CREATE UNIQUE INDEX IF NOT EXISTS renewal_payments_open
                 ON renewal_payments(tenant) WHERE status = 'pending';
             CREATE INDEX IF NOT EXISTS renewal_payments_latest ON renewal_payments(tenant, id DESC);
+            CREATE TABLE IF NOT EXISTS renewal_discount_policies (
+                tenant TEXT PRIMARY KEY REFERENCES subscriptions(tenant),
+                discount_bps INTEGER NOT NULL CHECK (discount_bps BETWEEN 0 AND 10000)
+            );
             CREATE TABLE IF NOT EXISTS tenant_environments (
                 tenant TEXT PRIMARY KEY,
                 company_name TEXT NOT NULL,
@@ -133,6 +137,11 @@ def initialize_subscription_database(path):
             db.execute("ALTER TABLE subscriptions ADD COLUMN grace_days INTEGER CHECK (grace_days BETWEEN 0 AND 90)")
         if "service_ended" not in columns:
             db.execute("ALTER TABLE subscriptions ADD COLUMN service_ended INTEGER NOT NULL DEFAULT 0 CHECK (service_ended IN (0, 1))")
+        payment_columns = {row[1] for row in db.execute("PRAGMA table_info(renewal_payments)")}
+        if "gross_vnd" not in payment_columns:
+            db.execute("ALTER TABLE renewal_payments ADD COLUMN gross_vnd INTEGER")
+        if "discount_bps" not in payment_columns:
+            db.execute("ALTER TABLE renewal_payments ADD COLUMN discount_bps INTEGER CHECK (discount_bps BETWEEN 0 AND 10000)")
 
 
 def connect():

@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { LocaleProvider } from '../i18n/locale.jsx';
 import Subscriptions from '../pages/Subscriptions.jsx';
 
-vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn() } }));
 
 const endpoint = '/admin/subscriptions/alpha/renewal-payment';
 const tenantPath = '/admin/subscriptions?tenant=alpha';
@@ -53,6 +53,24 @@ async function fillPayment(section, date = '2027-02-01') {
 
 describe('Operator renewal payments', () => {
   beforeEach(() => { vi.resetAllMocks(); });
+
+  it('saves a default discount and sends an explicit per-payment override', async () => {
+    wire();
+    api.put.mockResolvedValue(response({ discount_policy_bps: 1250 }));
+    api.post.mockResolvedValue(response({ enabled: true, payment: pendingPayment }));
+    const section = await openSubscription();
+    const policy = await section.findByLabelText('Default renewal discount (%)');
+    fireEvent.change(policy, { target: { value: '12.5' } });
+    fireEvent.click(section.getByRole('button', { name: 'Save discount policy' }));
+    expect(await section.findByText('Discount policy saved.')).toBeInTheDocument();
+    expect(api.put).toHaveBeenCalledWith('/admin/subscriptions/alpha/renewal-discount', { discount_bps: 1250 });
+    await fillPayment(section);
+    fireEvent.change(section.getByLabelText('Discount for this transaction (%)'), { target: { value: '0' } });
+    fireEvent.click(section.getByRole('button', { name: 'Create payment link' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(endpoint, {
+      amount_vnd: 120000, next_renewal_date: '2027-02-01', revision: 2, discount_bps: 0,
+    }));
+  });
 
   it('schedules and cancels a plan change without changing the current plan', async () => {
     const ledger = wire({ enabled: false });

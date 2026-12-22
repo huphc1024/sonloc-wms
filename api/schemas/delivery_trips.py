@@ -2,6 +2,7 @@
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from services.discounts import DiscountRate
 
 
 Positive = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
@@ -55,3 +56,4 @@ class Settlement(Freight):
     final_receivable_vnd: Vnd
     final_payable_vnd: Vnd
     settlement_reason: Reason | None = None
+    discount_bps: DiscountRate | None = None

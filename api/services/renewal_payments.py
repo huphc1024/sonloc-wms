@@ -7,6 +7,7 @@ import secrets
 import time
 
 from services import saas_subscriptions as subscriptions
+from services.discounts import discount_vnd
 from services.payos_checkout import LinkNotFound, PayOSError, checkout_url
 from services.saas_plans import SERVICE_PLANS
 
@@ -25,17 +26,38 @@ def _latest(db, tenant):
     ).fetchone()
 
 
+def _policy(db, tenant):
+    row = db.execute("SELECT discount_bps FROM renewal_discount_policies WHERE tenant=?", (tenant,)).fetchone()
+    return row["discount_bps"] if row else 0
+
+
+def save_discount_policy(tenant, rate):
+    with closing(subscriptions.connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM subscriptions WHERE tenant=?", (tenant,)).fetchone():
+            return False
+        db.execute("""
+            INSERT INTO renewal_discount_policies (tenant, discount_bps) VALUES (?, ?)
+            ON CONFLICT (tenant) DO UPDATE SET discount_bps=excluded.discount_bps
+        """, (tenant, rate))
+    return True
+
+
 def overview(tenant, enabled):
     with closing(subscriptions.connect()) as db:
         row = _latest(db, tenant)
+        policy = _policy(db, tenant)
     payment = None
     if row:
         payment = {key: row[key] for key in ("id", "amount_vnd", "next_renewal_date", "status")}
+        if row["gross_vnd"] is not None:
+            payment.update(gross_vnd=row["gross_vnd"], discount_bps=row["discount_bps"],
+                           discount_vnd=row["gross_vnd"] - row["amount_vnd"])
         payment["checkout_url"] = row["checkout_url"] if enabled and row["status"] == "pending" else None
-    return {"enabled": enabled, "payment": payment}
+    return {"enabled": enabled, "payment": payment, **({"discount_policy_bps": policy} if policy else {})}
 
 
-def _reserve(tenant, amount, renewal, revision, operator):
+def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount):
     # A short lease covers a process dying between reservation and POST.
     now = int(time.time())
     with closing(subscriptions.connect()) as db, db:
@@ -45,7 +67,10 @@ def _reserve(tenant, amount, renewal, revision, operator):
             raise PaymentConflict
         row = _latest(db, tenant)
         if row and row["status"] == "pending":
-            if (row["amount_vnd"], row["next_renewal_date"], row["revision"]) != (amount, renewal, revision):
+            gross = row["gross_vnd"] if row["gross_vnd"] is not None else row["amount_vnd"]
+            if ((gross, row["next_renewal_date"], row["revision"]) != (amount, renewal, revision)
+                    or (row["gross_vnd"] is not None) != use_discount
+                    or rate is not None and rate != row["discount_bps"]):
                 raise PaymentConflict
             if row["link_id"] or (row["create_until"] or 0) > now:
                 return None, False
@@ -53,6 +78,12 @@ def _reserve(tenant, amount, renewal, revision, operator):
             return row, False
         if renewal <= max(sub["renewal_date"], subscriptions.subscription_today().isoformat()):
             raise ValueError("invalid_renewal_date")
+        gross = amount if use_discount else None
+        rate = (_policy(db, tenant) if rate is None else rate) if use_discount else None
+        if gross is not None:
+            amount = gross - discount_vnd(gross, rate)
+            if amount <= 0:
+                raise ValueError("zero_renewal_payment")
         # Positive, JS-safe, unique across the entire operator ledger. Excludes payOS sample 123.
         while True:
             order = 10**14 + secrets.randbelow(9 * 10**14)
@@ -60,9 +91,9 @@ def _reserve(tenant, amount, renewal, revision, operator):
                 break
         db.execute("""
             INSERT INTO renewal_payments (tenant, order_code, amount_vnd, next_renewal_date,
-                previous_renewal_date, revision, created_by, created_at, create_until)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (tenant, order, amount, renewal, sub["renewal_date"], revision, operator, _now(), now + 60))
+                previous_renewal_date, revision, created_by, created_at, create_until, gross_vnd, discount_bps)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (tenant, order, amount, renewal, sub["renewal_date"], revision, operator, _now(), now + 60, gross, rate))
         return _latest(db, tenant), True
 
 
@@ -151,8 +182,8 @@ def _sync(provider, row, *, create=False, retry=False, webhook_link=None):
         raise
 
 
-def start(provider, tenant, amount, renewal, revision, operator):
-    row, new = _reserve(tenant, amount, renewal, revision, operator)
+def start(provider, tenant, amount, renewal, revision, operator, *, rate=None, use_discount=False):
+    row, new = _reserve(tenant, amount, renewal, revision, operator, rate, use_discount)
     if row:
         _sync(provider, row, create=new, retry=not new)
 

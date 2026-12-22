@@ -156,6 +156,33 @@ def test_real_shipping_partial_delivery_and_settlement(client, auth_headers, db)
     assert db.execute(text("SELECT verify_audit_log_chain()")).scalar() is None
 
 
+@pytest.mark.parametrize(("override", "expected"), [(None, 959), (0, 1010)])
+def test_freight_discount_keeps_payable_and_snapshots_policy(client, auth_headers, db, override, expected):
+    setting = {"settings": {"freight_discount_bps": "500"}}
+    assert client.put("/api/admin/settings", headers=auth_headers, json=setting).status_code == 200
+    sid = order(db)
+    trip = client.post(BASE, headers=auth_headers, json=create(
+        sid, declared_receivable_vnd=1010, declared_payable_vnd=700,
+    )).json
+    path = f"{BASE}/{trip['trip_id']}"
+    detail = client.get(path, headers=auth_headers).json
+    assert detail["discount_policy_bps"] == 500
+    stop = detail["stops"][0]["stop_id"]
+    assert client.post(path + "/dispatch", headers=auth_headers, json={}).status_code == 200
+    assert client.post(f"{path}/stops/{stop}/deliveries", headers=auth_headers, json=attempt(10)).status_code == 200
+    settle = {"request_id":key(),"final_receivable_vnd":1010,"final_payable_vnd":700,"discount_bps":override}
+    response = client.post(path + "/settle", headers=auth_headers, json=settle)
+    assert response.status_code == 200, response.json
+    assert client.put("/api/admin/settings", headers=auth_headers,
+                      json={"settings":{"freight_discount_bps":"1000"}}).status_code == 200
+    assert client.post(path + "/settle", headers=auth_headers, json=settle).json == response.json
+    saved = client.get(path, headers=auth_headers).json["trip"]
+    assert (saved["gross_receivable_vnd"], saved["freight_discount_vnd"], saved["final_receivable_vnd"],
+            saved["final_payable_vnd"]) == (1010, 1010 - expected, expected, 700)
+    exported, = csv.DictReader(io.StringIO(client.get(EXPORT, headers=auth_headers).data.decode("utf-8-sig")))
+    assert (exported["freight_discount_vnd"], exported["final_receivable_vnd"]) == (str(1010 - expected),str(expected))
+
+
 def test_multi_stop_operational_scope_late_declaration_and_csv(client, db):
     staff = operator(db)
     both = ("delivery-trips", "billing")

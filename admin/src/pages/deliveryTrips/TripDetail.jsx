@@ -4,6 +4,7 @@ import Modal from '../../components/Modal.jsx';
 import { useLocale } from '../../i18n/locale.jsx';
 import { FareFields } from './CreateTrip.jsx';
 import { printDeliveryPod } from './printPod.js';
+import { discountVnd, percentageToBps } from '../../utils/discount.js';
 import { integer, tripUrl, useTripRead, useTripWrite } from './requests.js';
 
 export const TRIP_STATUSES = {
@@ -133,9 +134,12 @@ function Stop({ trip, stop, canRecord, save, disabled, setError }) {
   );
 }
 
-function Settlement({ trip, allowed, disabled, save, setError }) {
+function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0 }) {
   const { t, locale } = useLocale();
   const [values, setValues] = useState({});
+  const override = values.discount ?? '';
+  const rate = override === '' ? policyRate : percentageToBps(override);
+  const gross = values.final_receivable_vnd;
   const declared = trip.declared_receivable_vnd != null && trip.declared_payable_vnd != null;
   const money = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', { style: 'currency', currency: 'VND' });
 
@@ -152,6 +156,11 @@ function Settlement({ trip, allowed, disabled, save, setError }) {
       return;
     }
     const payload = Object.fromEntries(fields.map((field) => [field, Number(values[field])]));
+    if (rate == null) {
+      setError('renewalPayment.discountInvalid');
+      return;
+    }
+    if (override !== '' || policyRate > 0) payload.discount_bps = rate;
     const reason = values.settlement_reason?.trim();
     const { declared_receivable_vnd: receivable, declared_payable_vnd: payable } = declared ? trip : payload;
     if (!reason && (payload.final_receivable_vnd !== receivable || payload.final_payable_vnd !== payable)) {
@@ -173,6 +182,11 @@ function Settlement({ trip, allowed, disabled, save, setError }) {
           ))}
         {trip.status === 'settled' && (
           <>
+            {trip.gross_receivable_vnd != null && <>
+              <dt>{t('renewalPayment.beforeDiscount')}</dt><dd>{money.format(trip.gross_receivable_vnd)}</dd>
+              <dt>{t('renewalPayment.discount', { rate: trip.freight_discount_bps / 100 })}</dt>
+              <dd>{money.format(trip.freight_discount_vnd)}</dd>
+            </>}
             <dt className="detail-label">{t('deliveryTrips.settlementReason')}</dt><dd>{trip.settlement_reason || '—'}</dd>
             <dt className="detail-label">{t('deliveryTrips.settledBy')}</dt><dd>{trip.settled_by || '—'}</dd>
             <dt className="detail-label">{t('deliveryTrips.settledAt')}</dt><dd>{stamp(trip.settled_at, locale)}</dd>
@@ -184,6 +198,15 @@ function Settlement({ trip, allowed, disabled, save, setError }) {
           <fieldset disabled={disabled} style={{ border: 0 }}>
             {!declared && <FareFields declared values={values} onChange={change} />}
             <FareFields values={values} onChange={change} />
+            <p>{t('deliveryTrips.discountHint')}</p>
+            <label className="form-group">{t('renewalPayment.overrideDiscount')}
+              <input className="form-input" type="number" min={0} max={100} step="0.01"
+                value={override} placeholder={String(policyRate / 100)}
+                onChange={(event) => change('discount', event.target.value)} />
+            </label>
+            {integer(gross ?? '') && rate != null && (
+              <p>{t('renewalPayment.afterDiscount')} {money.format(Number(gross) - discountVnd(Number(gross), rate))}</p>
+            )}
             <label className="form-group">{t('deliveryTrips.settlementReason')}
               <textarea className="form-input" rows={2} maxLength={500} value={values.settlement_reason ?? ''}
                 onChange={(event) => change('settlement_reason', event.target.value)} />
@@ -273,7 +296,8 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
               canRecord={detail.can_record_delivery && trip.status === 'dispatched'} />
           ))}
           {canSettle && (
-            <Settlement trip={trip} disabled={disabled} save={save} setError={setError} allowed={detail.can_settle} />
+            <Settlement trip={trip} disabled={disabled} save={save} setError={setError} allowed={detail.can_settle}
+              policyRate={detail.discount_policy_bps} />
           )}
         </>
       )}

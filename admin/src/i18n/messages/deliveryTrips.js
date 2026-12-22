@@ -1,4 +1,6 @@
 export const en = {
+  'deliveryTrips.defaultDiscount': 'Default customer freight discount (%)',
+  'deliveryTrips.discountHint': 'Enter the customer charge before discount. The carrier payment stays unchanged.',
   'deliveryTrips.number': 'Trip number',
   'deliveryTrips.source': 'Source warehouse',
   'deliveryTrips.carrier': 'Carrier',
@@ -63,6 +65,8 @@ export const en = {
 };
 
 export const vi = {
+  'deliveryTrips.defaultDiscount': 'Chiết khấu cước thu chủ hàng mặc định (%)',
+  'deliveryTrips.discountHint': 'Nhập cước thu chủ hàng trước chiết khấu. Cước trả nhà vận tải giữ nguyên.',
   'deliveryTrips.number': 'Mã chuyến',
   'deliveryTrips.source': 'Kho nguồn',
   'deliveryTrips.carrier': 'Nhà vận tải',

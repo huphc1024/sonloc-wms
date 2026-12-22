@@ -1,4 +1,13 @@
 export const en = {
+  'renewalPayment.defaultDiscount': 'Default renewal discount (%)',
+  'renewalPayment.saveDiscount': 'Save discount policy',
+  'renewalPayment.discountSaved': 'Discount policy saved.',
+  'renewalPayment.overrideDiscount': 'Discount for this transaction (%)',
+  'renewalPayment.discountInvalid': 'Enter a percentage from 0 to 100 with up to two decimals.',
+  'renewalPayment.beforeDiscount': 'Before discount',
+  'renewalPayment.discount': 'Discount ({rate}%)',
+  'renewalPayment.afterDiscount': 'After discount',
+  'renewalPayment.zeroCharge': 'The amount after discount must be greater than zero for a payment link.',
   'renewalPayment.title': 'Renewal payment',
   'renewalPayment.amount': 'Amount (VND)',
   'renewalPayment.nextDate': 'New renewal date',
@@ -29,6 +38,15 @@ export const en = {
 };
 
 export const vi = {
+  'renewalPayment.defaultDiscount': 'Chiết khấu gia hạn mặc định (%)',
+  'renewalPayment.saveDiscount': 'Lưu chính sách chiết khấu',
+  'renewalPayment.discountSaved': 'Đã lưu chính sách chiết khấu.',
+  'renewalPayment.overrideDiscount': 'Chiết khấu lần này (%)',
+  'renewalPayment.discountInvalid': 'Nhập tỷ lệ từ 0 đến 100 với tối đa hai chữ số thập phân.',
+  'renewalPayment.beforeDiscount': 'Trước chiết khấu',
+  'renewalPayment.discount': 'Chiết khấu ({rate}%)',
+  'renewalPayment.afterDiscount': 'Sau chiết khấu',
+  'renewalPayment.zeroCharge': 'Số tiền sau chiết khấu phải lớn hơn 0 để tạo link thanh toán.',
   'renewalPayment.title': 'Thanh toán gia hạn',
   'renewalPayment.amount': 'Số tiền (VND)',
   'renewalPayment.nextDate': 'Ngày gia hạn mới',

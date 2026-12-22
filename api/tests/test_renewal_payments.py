@@ -185,6 +185,29 @@ def test_operator_gate_cookie_csrf_and_validation(api):
     assert not fake.posts and not fake.lookups
 
 
+def test_discount_policy_is_tenant_scoped_and_existing_checkout_keeps_snapshot(api):
+    client, fake = api
+    policy = ROOT + "/alpha/renewal-discount"
+    assert client.put(policy, headers=auth(), json={"discount_bps":10001}).status_code == 400
+    assert client.put(policy, headers=auth(), json={"discount_bps":500}).status_code == 200
+    payment = start(client, amount_vnd=1010, discount_bps=None).json["payment"]
+    assert (payment["gross_vnd"], payment["discount_vnd"], payment["amount_vnd"]) == (1010, 51, 959)
+    assert client.put(policy, headers=auth(), json={"discount_bps":1000}).status_code == 200
+    assert start(client, amount_vnd=1010, discount_bps=None).json["payment"] == payment
+    assert len(fake.posts) == 1
+    beta = start(client, PAY.replace("alpha","beta"), amount_vnd=1010, discount_bps=None).json["payment"]
+    assert (beta["discount_bps"], beta["amount_vnd"]) == (0, 1010)
+
+
+def test_discount_override_wins_and_zero_checkout_is_rejected(api):
+    client, fake = api
+    assert client.put(ROOT + "/alpha/renewal-discount", headers=auth(), json={"discount_bps":1000}).status_code == 200
+    assert start(client, discount_bps=10000).status_code == 400
+    assert not fake.posts
+    payment = start(client, discount_bps=0).json["payment"]
+    assert payment["discount_bps"] == 0 and payment["amount_vnd"] == ORDER["amount_vnd"]
+
+
 def test_pending_duplicate_settlement_and_tenant_isolation(api):
     client, fake = api
     first = start(client)

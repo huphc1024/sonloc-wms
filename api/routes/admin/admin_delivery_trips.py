@@ -14,14 +14,15 @@ from middleware.auth_middleware import check_warehouse_access, require_auth, war
 from middleware.db import with_db
 from routes.admin import admin_bp
 from schemas.delivery_trips import CreateTrip, Delivery, Input, Settlement
-from services.delivery_trips import apply_action, DESTINATION, ELIGIBLE, TripError
+from services.delivery_trips import apply_action, freight_discount_policy, DESTINATION, ELIGIBLE, TripError
 
 
 PREFIX = "/delivery-trips"
 PUBLIC = """t.trip_id, t.trip_number, t.warehouse_id, w.warehouse_code,
             t.carrier_name, t.vehicle_plate, t.status, t.created_at"""
 FREIGHT = """t.declared_receivable_vnd, t.declared_payable_vnd, t.final_receivable_vnd,
-             t.final_payable_vnd, t.settlement_reason, t.settled_at, t.settled_by"""
+             t.final_payable_vnd, t.settlement_reason, t.settled_at, t.settled_by,
+             t.gross_receivable_vnd, t.freight_discount_bps, t.freight_discount_vnd"""
 TOTALS = """(SELECT sum(planned_packages) FROM delivery_stops WHERE trip_id=t.trip_id) AS planned_packages,
             (SELECT sum(delivered_packages) FROM delivery_stops WHERE trip_id=t.trip_id) AS delivered_packages"""
 
@@ -179,6 +180,7 @@ def delivery_detail(trip_id):
         FROM delivery_stops s WHERE s.trip_id=:trip ORDER BY s.stop_id
     """), args).mappings()
     return jsonify(trip=_serialize(trip), stops=[dict(row) for row in stops],
+                   **({"discount_policy_bps": freight_discount_policy(g.db)} if _can("billing") else {}),
                    can_dispatch=_can_write() and trip["status"] == "draft",
                    can_record_delivery=_can_write() and trip["status"] == "dispatched",
                    can_settle=_can_write() and _can("billing") and trip["status"] == "delivered")

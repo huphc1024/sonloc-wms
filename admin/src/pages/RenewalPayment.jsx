@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useLocale } from '../i18n/locale.jsx';
+import { discountVnd, percentageToBps } from '../utils/discount.js';
 
 const HOSTED_CHECKOUT_ORIGIN = 'https://pay.payos.vn';
 const STATUS_KEYS = {
@@ -37,6 +38,9 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
   const { t, locale } = useLocale();
   const [result, setResult] = useState(null);
   const [amount, setAmount] = useState('');
+  const [override, setOverride] = useState('');
+  const [policy, setPolicy] = useState(null);
+  const [policySaved, setPolicySaved] = useState(false);
   const [date, setDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -84,8 +88,41 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       setError('renewalPayment.invalid');
       return;
     }
-    const payload = attempt ?? { amount_vnd: amountVnd, next_renewal_date: date, revision: subscription.revision };
+    if (!attempt && rate == null) {
+      setError('renewalPayment.discountInvalid');
+      return;
+    }
+    if (!attempt && amountVnd - discountVnd(amountVnd, rate) <= 0) {
+      setError('renewalPayment.zeroCharge');
+      return;
+    }
+    const payload = attempt ?? { amount_vnd: amountVnd, next_renewal_date: date, revision: subscription.revision,
+      ...((override !== '' || rate > 0) && { discount_bps: rate }) };
     await updatePayment(payload);
+  }
+
+  async function savePolicy(event) {
+    event.preventDefault();
+    const value = percentageToBps(policy ?? String(defaultRate / 100));
+    if (value == null) {
+      setError('renewalPayment.discountInvalid');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setPolicySaved(false);
+    try {
+      const response = await api.put(`/admin/subscriptions/${encodeURIComponent(subscription.tenant)}/renewal-discount`,
+        { discount_bps: value });
+      if (!response?.ok) throw new Error();
+      setResult((current) => ({ ...current, discount_policy_bps: value }));
+      setPolicy(null);
+      setPolicySaved(true);
+    } catch {
+      setError('renewalPayment.requestFailed');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function updatePayment(payload = null) {
@@ -117,6 +154,7 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       if ((data.payment && (data.payment.status !== 'pending' || data.payment.checkout_url)) || !data.enabled) {
         setAttempt(null);
         setAmount('');
+        setOverride('');
         setDate('');
       } else if (!data.payment && (payload || attempt)) {
         setError('renewalPayment.ambiguous');
@@ -139,6 +177,9 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
   const canStart = !review || subscription.renewal_date >= payment.next_renewal_date;
   const retryLink = pending && !payment.checkout_url && (eligible || attempt);
   const disabled = busy || ledgerLoading;
+  const defaultRate = result?.discount_policy_bps ?? 0;
+  const rate = override === '' ? defaultRate : percentageToBps(override);
+  const gross = Number(amount);
   const amountFormat = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
     style: 'currency', currency: 'VND',
   });
@@ -159,6 +200,17 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       {refreshFailed && <p role="alert">{t('renewalPayment.refreshFailed')}</p>}
       {busy && <p role="status">{t('common.loading')}</p>}
       {copyMessage && <p role="status">{t(copyMessage)}</p>}
+      {result && (
+        <form onSubmit={savePolicy}>
+          <label className="form-group">{t('renewalPayment.defaultDiscount')}
+            <input className="form-input" type="number" min={0} max={100} step="0.01" required
+              value={policy ?? defaultRate / 100} disabled={disabled}
+              onChange={(event) => { setPolicy(event.target.value); setPolicySaved(false); }} />
+          </label>
+          {policy !== null && <button className="btn" type="submit" disabled={disabled}>{t('renewalPayment.saveDiscount')}</button>}
+          {policySaved && <p role="status">{t('renewalPayment.discountSaved')}</p>}
+        </form>
+      )}
       {error === LOAD_FAILED && (
         <button type="button" className="btn" disabled={disabled} onClick={async () => {
           setBusy(true);
@@ -178,6 +230,11 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
             <dd>{Object.hasOwn(STATUS_KEYS, payment.status) ? t(STATUS_KEYS[payment.status]) : '—'}</dd>
             <dt className="detail-label">{t('renewalPayment.amount')}</dt>
             <dd>{amountFormat.format(payment.amount_vnd)}</dd>
+            {payment.gross_vnd != null && <>
+              <dt>{t('renewalPayment.beforeDiscount')}</dt><dd>{amountFormat.format(payment.gross_vnd)}</dd>
+              <dt>{t('renewalPayment.discount', { rate: payment.discount_bps / 100 })}</dt>
+              <dd>{amountFormat.format(payment.discount_vnd)}</dd>
+            </>}
             <dt className="detail-label">{t('renewalPayment.nextDate')}</dt>
             <dd>{payment.next_renewal_date}</dd>
           </dl>
@@ -201,7 +258,9 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       )}
       {result?.enabled && retryLink && (
         <button type="button" className="btn" disabled={disabled || refreshFailed} onClick={() => updatePayment(attempt ?? {
-          amount_vnd: payment.amount_vnd, next_renewal_date: payment.next_renewal_date, revision: subscription.revision,
+          amount_vnd: payment.gross_vnd ?? payment.amount_vnd, next_renewal_date: payment.next_renewal_date,
+          revision: subscription.revision,
+          ...(payment.gross_vnd != null && { discount_bps: payment.discount_bps }),
         })}>
           {t('renewalPayment.retryCreate')}
         </button>
@@ -218,7 +277,15 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
               <input className="form-input" type="date" required value={date}
                 readOnly={Boolean(attempt)} disabled={disabled} onChange={(event) => setDate(event.target.value)} />
             </label>
+            <label className="form-group">{t('renewalPayment.overrideDiscount')}
+              <input className="form-input" type="number" min={0} max={100} step="0.01"
+                placeholder={String(defaultRate / 100)} value={override} readOnly={Boolean(attempt)}
+                disabled={disabled} onChange={(event) => setOverride(event.target.value)} />
+            </label>
           </div>
+          {amount && Number.isSafeInteger(gross) && gross >= 0 && rate != null && (
+            <p>{t('renewalPayment.afterDiscount')} {amountFormat.format(gross - discountVnd(gross, rate))}</p>
+          )}
           <button type="submit" className="btn btn-primary" disabled={disabled || (refreshFailed && !attempt)}>
             {t(attempt ? 'renewalPayment.retryCreate' : 'renewalPayment.create')}
           </button>

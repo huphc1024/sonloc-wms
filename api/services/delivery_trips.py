@@ -5,6 +5,7 @@ import json
 from sqlalchemy import text
 
 from services.audit_service import write_audit_log
+from services.discounts import FREIGHT_DISCOUNT_SETTING, discount_vnd
 
 
 ELIGIBLE = """
@@ -97,6 +98,12 @@ def _deliver(db, trip, stop_id, data, username):
     return {"stop_id": stop_id, "attempt_id": attempt_id, "delivered_packages": qty}
 
 
+def freight_discount_policy(db):
+    value = db.execute(text("SELECT value FROM app_settings WHERE key=:key"),
+                       {"key": FREIGHT_DISCOUNT_SETTING}).scalar()
+    return int(value) if value is not None else 0
+
+
 def _settle(db, trip, data, username):
     if trip["status"] != "delivered":
         raise TripError("trip_not_delivered")
@@ -111,12 +118,21 @@ def _settle(db, trip, data, username):
     if (data["declared_receivable_vnd"] != data["final_receivable_vnd"]
             or data["declared_payable_vnd"] != data["final_payable_vnd"]) and not data["settlement_reason"]:
         raise TripError("settlement_reason_required", 400)
+    gross = data["final_receivable_vnd"]
+    rate = data["discount_bps"]
+    if rate is None:
+        rate = freight_discount_policy(db)
+    discount = discount_vnd(gross, rate)
+    if discount and not data["settlement_reason"]:
+        data["settlement_reason"] = "Freight discount"
     db.execute(text("""
         UPDATE delivery_trips SET status='settled', settled_at=clock_timestamp(), settled_by=:username,
             declared_receivable_vnd=:declared_receivable_vnd, declared_payable_vnd=:declared_payable_vnd,
             final_receivable_vnd=:final_receivable_vnd, final_payable_vnd=:final_payable_vnd,
-            settlement_reason=:settlement_reason WHERE trip_id=:trip
-    """), {**data, "username": username, "trip": trip["trip_id"]})
+            settlement_reason=:settlement_reason, gross_receivable_vnd=:gross,
+            freight_discount_bps=:rate, freight_discount_vnd=:discount WHERE trip_id=:trip
+    """), {**data, "final_receivable_vnd": gross - discount, "gross": gross,
+           "rate": rate, "discount": discount, "username": username, "trip": trip["trip_id"]})
 
 
 def apply_action(db, user, action, data, trip_id=None, stop_id=None):
