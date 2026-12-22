@@ -90,6 +90,14 @@
 
 Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu POD và bảng giá với khách, quyết định pilot, chạy Compose trên host có daemon và giao dịch thử payOS thật. Pilot, Compose và payOS thật đang hoãn theo yêu cầu.
 
+### Thứ tự hoàn tất dự án
+
+1. **P0 · Sao lưu tự động và phục hồi.** Job PostgreSQL và script lịch 02:00/14:00 hoàn tất tại `0c5073e`. Trên tenant giả `backup_demo`, job dùng tài khoản chỉ đọc, kiểm checksum và ghi mốc vào sổ operator. Khôi phục sang DB riêng khớp 2 kho, 20 mặt hàng, 20 dòng tồn, 20 SO, 5 PO, tổng tồn, constraint và sequence. Đích giữ mốc trước lần ghi mới trên nguồn. Job từ chối DB sai tenant. Lab đã dừng. Windows xác nhận hai mốc lịch Interactive, đã gỡ task thử. S4U bị từ chối `0x80070005`, lịch chạy khi đăng xuất chưa được kích hoạt. Cần chốt RPO/RTO, kho lưu trữ và phạm vi SQLite/tệp trước khi dùng dữ liệu thật. [Hướng dẫn](../tp-flow-main/docs/tp-flow-pilot-backup-restore.md#job-postgresql-cho-tenant-saas-trên-host-ops) · [Bằng chứng](outputs/tmp/tenant-auto-backup-tex9ubai/evidence.json)
+2. **P0 · Lịch giám sát trên host đích.** Job trực tiếp đã đạt. Lượt thử lại đã đăng ký được lịch 15 phút ở chế độ Interactive, nhưng chưa ghi nhận lần chạy tự động. S4U vẫn bị Windows từ chối. Tác vụ lab đã gỡ. Nghiệm thu khi tài khoản Ops chạy được lịch, có kết quả mới trong sổ và cảnh báo tự hết sau khi phục hồi.
+3. **P0 · Môi trường bàn giao và quyết định pilot.** Chốt host, tên miền và HTTPS, triển khai Admin/Portal, xác minh nâng cấp và quay lui, rồi chạy nghiệm thu trên môi trường đích. Nếu chọn Compose, kiểm container thật và đối chiếu từng tenant. Giữ pilot và Compose theo trạng thái đang hoãn.
+4. **P1 · Đối chiếu vận tải với dữ liệu khách.** Dùng POD và bảng giá đã được duyệt để đối chiếu cước thu/trả, phụ phí và chiết khấu trước khi áp dụng vận tải cho khách đầu tiên.
+5. **P2 · PayOS thật.** Thử webhook, giao dịch thử và đối soát khi có kênh được duyệt. Có thể bàn giao WMS dùng gia hạn thủ công nếu thanh toán tự động chưa thuộc phạm vi phát hành đầu.
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
