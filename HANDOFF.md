@@ -114,6 +114,8 @@ Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và 
 
 **Chế độ quyền thường trên máy công ty.** `a814321` thêm `-Interactive` cho script giám sát với quyền Limited. Script sao lưu đã có chế độ Interactive. Windows đăng ký và tự chạy phép thử ngắn theo trigger 15 phút, mã thoát 0. Với job giám sát thật trên sổ tenant giả, Windows đã kích hoạt tiến trình nhưng tác vụ còn Running (`267009`) lúc hết thời gian chờ thử, chưa xác nhận job ghi kết quả. Tác vụ thử đã gỡ. Chạy lệnh Python trực tiếp trong phiên vẫn là đường đã nghiệm thu. Lịch khi đăng xuất còn mở và chính sách máy giữ nguyên. [Phép thử trigger](outputs/tmp/rto-local-5ye61a5v/scheduler-interactive.json)
 
+**Đối soát ghi kết quả bằng quyền thường.** Job giám sát chạy trực tiếp trong phiên đăng nhập qua HTTP loopback đã ghi `reachable`, hạn mức kho 1 và thời điểm kiểm tra vào SQLite thử lúc 14:45:53 giờ Việt Nam. Lượt Task Scheduler Interactive qua PowerShell để lấy log đã kích hoạt nhưng còn Running (`267009`) lúc hết 75 giây theo dõi. SQLite thử của lượt chạy lịch chưa có bản ghi. Tác vụ thử đã dừng và gỡ. [Kết quả chạy trực tiếp](outputs/tmp/interactive-monitor-verified-fc77f8ea34/direct-evidence.json) · [Kết quả chạy lịch](outputs/tmp/interactive-monitor-verified-fc77f8ea34/evidence.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
