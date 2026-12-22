@@ -78,6 +78,8 @@
 
 12. **Chuyến giao đầu tiên của tenant SaaS.** Đã nghiệm thu qua API và PostgreSQL trên tenant tổng hợp mới, gói Kho + Vận tải. Đơn FIRST-SO xuất 3 đơn vị SKU, sau đó lập chuyến với 10 kiện giao vận, ghi 8 + 2 kiện và hai POD. Thiếu POD, giao vượt phần còn lại, chốt khi chưa giao đủ và chốt khi thiếu quyền Billing đều bị chặn. Cước khai báo thu/trả 120.000/80.000 VND, số chốt 125.000/82.000 VND khớp CSV. Thử lại không tạo lượt hoặc chốt trùng; tồn và trạng thái SHIPPED giữ nguyên. Lab đã dừng. [Bằng chứng](outputs/tmp/saas-first-delivery-retry-386edeea/delivery-evidence.json)
 
+13. **Chiết khấu thuê bao và cước chuyến theo tenant.** Hoàn tất tại `0e2df14`. Có tỷ lệ mặc định và ghi đè theo giao dịch, kể cả 0%. Tiền giảm làm tròn nửa lên đến đồng. Link đã tạo và cước đã chốt giữ số gốc, tỷ lệ và tiền giảm. Chiết khấu vận tải áp vào cước thu chủ hàng, CSV thêm ba cột đối soát. 34 ca thuê bao, 9 ca vận tải trên PostgreSQL và 23 ca Admin đạt, build đạt. Migration `103` chạy hai lần trong lab và giữ số chốt cũ. Áp migration trước khi triển khai API chuyến giao. PayOS thật vẫn hoãn. [Hướng dẫn và cách tính](../tp-flow-main/docs/saas-discounts.md)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
