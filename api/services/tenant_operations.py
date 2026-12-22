@@ -95,3 +95,31 @@ def current_alerts(environment, now):
     elif now - datetime.fromisoformat(backup_at) > BACKUP_MAX_AGE:
         alerts.append("backup_overdue")
     return alerts
+
+
+def record_backup(db, tenant, verified_at, reference):
+    try:
+        verified = datetime.fromisoformat(verified_at)
+    except ValueError:
+        raise ValueError("Use an ISO timestamp with a timezone.") from None
+    if verified.tzinfo is None:
+        raise ValueError("Use an ISO timestamp with a timezone.")
+    if verified > datetime.now(timezone.utc):
+        raise ValueError("Backup timestamp must not be in the future.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", reference):
+        raise ValueError("Use a backup ticket or manifest ID, without paths or URLs.")
+    stamp = verified.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    with db:
+        result = db.execute("""
+            INSERT INTO tenant_operations (tenant, backup_verified_at, backup_reference)
+            SELECT tenant, ?, ? FROM tenant_environments WHERE tenant=?
+            ON CONFLICT (tenant) DO UPDATE SET
+                backup_verified_at=excluded.backup_verified_at, backup_reference=excluded.backup_reference
+            WHERE tenant_operations.backup_verified_at IS NULL
+               OR excluded.backup_verified_at > tenant_operations.backup_verified_at
+               OR (excluded.backup_verified_at = tenant_operations.backup_verified_at
+                   AND excluded.backup_reference = tenant_operations.backup_reference)
+        """, (stamp, reference, tenant))
+        if not result.rowcount:
+            raise ValueError("Unknown tenant or the recorded backup is as recent or newer.")
+    return "backup recorded"

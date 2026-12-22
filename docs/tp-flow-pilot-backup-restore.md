@@ -9,6 +9,19 @@
 
 ## 2. Sao lưu theo cùng một điểm dữ liệu
 
+### Job PostgreSQL cho tenant SaaS trên host Ops
+
+Dùng job này cho tenant có phạm vi sao lưu là PostgreSQL. Khai báo `DATABASE_URL` của tài khoản sao lưu chỉ đọc trong tệp riêng của Ops, với địa chỉ `127.0.0.1`, cổng, tên DB `wms_pilot_<tenant>` và thông tin xác thực. Thư mục đích phải tồn tại và được kiểm soát quyền theo mục 1. Cấp quyền đọc đủ bảng, sequence và dữ liệu cho tài khoản job. Gói chứa dữ liệu khách nên dùng kho lưu trữ bảo vệ và tách khỏi máy nguồn khi vận hành thật.
+
+```powershell
+python scripts/backup-wms-tenant.py $tenantCode --registry $registry --config $backupConfig --destination $backupRoot --pg-bin $pgBin
+& "./scripts/register-tenant-backup.ps1" -Tenant $tenantCode -Registry $registry -Config $backupConfig -Destination $backupRoot -PgBin $pgBin
+```
+
+Job kiểm danh tính nguồn, dùng snapshot PostgreSQL nhất quán, kiểm danh mục dump và đọc lại checksum sau khi công bố gói. Gói nằm tại thư mục `<tenant>/<mã-bản-sao>`, gồm `tenant.dump` và `manifest.json`. Chỉ sau khi kiểm xong, job ghi mốc dữ liệu và mã gói vào sổ operator. Giữ log của trình lập lịch để theo dõi mã thoát. Windows mặc định chạy lúc 02:00 và 14:00 giờ host với tài khoản Ops có quyền đăng nhập theo lô. Tuỳ chọn `-Interactive` dành cho diễn tập khi người dùng đang đăng nhập.
+
+Để khôi phục, đối chiếu SHA-256 với manifest rồi dùng quy trình tại mục 3. Nếu tenant cần thêm sổ SQLite hoặc kho tệp, thực hiện quy trình sao lưu đồng bộ bên dưới. Job này chỉ tạo điểm phục hồi PostgreSQL. Việc lưu giữ và dọn các gói cũ theo chính sách Ops.
+
 1. Chặn ghi của doanh nghiệp ở API, tác vụ nền và tích hợp. Chờ giao dịch đang chạy kết thúc và giữ chặn ghi tới khi chụp đủ các thành phần. Ghi mốc UTC, danh tính nguồn, phiên bản và số liệu đối soát trong cùng khoảng dừng ghi. Nếu có kho dùng chung, chỉ lấy dữ liệu trong phạm vi được duyệt và ghi rõ cách khôi phục phạm vi đó.
 2. Kiểm tra `current_database()`, `current_user`, `inet_server_addr()` và `inet_server_port()` của service nguồn so với phiếu trước khi dump. Chạy ví dụ dưới đây với tên service đã kiểm tra và thư mục staging riêng có ACL hạn chế.
 

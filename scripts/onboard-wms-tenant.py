@@ -1,7 +1,6 @@
 """Provision a queued tenant on the local host and verify its running API."""
 import argparse
 from contextlib import closing
-from datetime import datetime, timezone
 from getpass import getpass
 from importlib.util import module_from_spec, spec_from_file_location
 import os
@@ -19,7 +18,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "api"))
 from services.saas_plans import validate_pilot_tenant
 from services.saas_subscriptions import effective_warehouse_limit, record_environment_history
-from services.tenant_operations import read_runtime, record_probe, runtime_version
+from services.tenant_operations import read_runtime, record_backup, record_probe, runtime_version
 
 
 def provisioner():
@@ -104,34 +103,6 @@ def check_runtime(db, tenant):
     if not row:
         raise ValueError("Verify the onboarding before checking this tenant.")
     return record_probe(db, tenant, row["api_port"], admin_token())
-
-
-def record_backup(db, tenant, verified_at, reference):
-    try:
-        verified = datetime.fromisoformat(verified_at)
-    except ValueError:
-        raise ValueError("Use an ISO timestamp with a timezone.") from None
-    if verified.tzinfo is None:
-        raise ValueError("Use an ISO timestamp with a timezone.")
-    if verified > datetime.now(timezone.utc):
-        raise ValueError("Backup timestamp must not be in the future.")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", reference):
-        raise ValueError("Use a backup ticket or manifest ID, without paths or URLs.")
-    stamp = verified.astimezone(timezone.utc).isoformat(timespec="microseconds")
-    with db:
-        result = db.execute("""
-            INSERT INTO tenant_operations (tenant, backup_verified_at, backup_reference)
-            SELECT tenant, ?, ? FROM tenant_environments WHERE tenant=?
-            ON CONFLICT (tenant) DO UPDATE SET
-                backup_verified_at=excluded.backup_verified_at, backup_reference=excluded.backup_reference
-            WHERE tenant_operations.backup_verified_at IS NULL
-               OR excluded.backup_verified_at > tenant_operations.backup_verified_at
-               OR (excluded.backup_verified_at = tenant_operations.backup_verified_at
-                   AND excluded.backup_reference = tenant_operations.backup_reference)
-        """, (stamp, reference, tenant))
-        if not result.rowcount:
-            raise ValueError("Unknown tenant or the recorded backup is as recent or newer.")
-    return "backup recorded"
 
 
 def main():
