@@ -19,7 +19,7 @@ it('shows each tenant’s latest runtime and verified backup in the operator con
           backup_verified_at: '2025-08-02T01:00:00Z', backup_reference: 'BKP-01',
           alert_codes: ['plan_mismatch', 'backup_overdue'],
         },
-        { tenant: 'beta', company_name: 'Beta', revision: 1 },
+        { tenant: 'beta', company_name: 'Beta', revision: 1, alert_codes: ['backup_due'] },
       ],
       history: [],
       plans: [{ code: 'warehouse', name: 'WMS Kho' }, { code: 'warehouse_transport', name: 'Kho + Vận tải' }],
@@ -27,7 +27,8 @@ it('shows each tenant’s latest runtime and verified backup in the operator con
   });
   render(<LocaleProvider><TenantEnvironments /></LocaleProvider>);
   expect(await screen.findByText('Plan or warehouse limit mismatch')).toBeInTheDocument();
-  expect(screen.getByText('Verified backup is over 24 hours old')).toBeInTheDocument();
+  expect(screen.getByText('Verified backup is at least 24 hours old')).toBeInTheDocument();
+  expect(screen.getByText('Verified backup is at least 18 hours old')).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'alpha' }));
   const alpha = (await screen.findByRole('heading', { name: 'Operations · alpha' })).closest('section');
   expect(within(alpha).getByText('2.0.0')).toBeInTheDocument();

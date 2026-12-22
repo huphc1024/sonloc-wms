@@ -3,7 +3,7 @@
 ## 1. Chuẩn bị và phân quyền
 
 - Mở phiếu vận hành cho đúng doanh nghiệp. Ghi nguồn, phiên bản PostgreSQL/client và ứng dụng, phiên bản schema/migration, extension, dung lượng, điểm phục hồi yêu cầu và thời gian được phép dừng ghi. Kiểm kê PostgreSQL, SQLite thuê bao (`WMS_SAAS_DATABASE`, nếu cấu hình) và kho tệp/POD nếu có. Xác định dữ liệu dùng chung và phạm vi khôi phục được phép trước khi lấy bản sao.
-- Chủ hệ thống duyệt RPO (mức mất dữ liệu tối đa), RTO (thời gian gián đoạn tối đa) và lịch sao lưu trước pilot. Lịch và cảnh báo phải giữ tuổi của điểm phục hồi **đầy đủ bộ dữ liệu** trong RPO. Chuẩn bị đủ chỗ cho bản sao và đích, công cụ tương thích với nguồn/đích, danh sách ACL và phiên bản ứng dụng tương thích với schema được khôi phục.
+- Dùng mục tiêu RPO, RTO và lịch tại mục 4 cho đợt bàn giao đầu. Chuẩn bị đủ chỗ cho bản sao và đích, công cụ tương thích với nguồn/đích, danh sách ACL và phiên bản ứng dụng tương thích với schema được khôi phục.
 - Tách tài khoản backup chỉ đọc (đủ quyền đọc bảng, sequence và mọi dòng thuộc phạm vi, kể cả bảng có RLS) khỏi tài khoản restore chỉ dùng trên đích. Restore chuyển sang role owner `NOLOGIN`. Role ứng dụng chỉ có quyền chạy nghiệp vụ theo doanh nghiệp. Thu hồi `CONNECT` và `TEMPORARY` của `PUBLIC` trên DB pilot, giới hạn mạng và cấp quyền DB/schema/bảng/sequence rõ ràng theo vai trò. Nếu backup thiếu quyền hoặc dump lỗi, coi bản sao thất bại.
 - Dùng cấu hình kết nối đã duyệt và cơ chế cấp thông tin xác thực của môi trường. Kho backup mã hóa, tách khỏi máy nguồn, giới hạn người được đọc/giải mã. Cấp quyền ghi riêng cho tác vụ backup và quyền đọc cho người phục hồi. Ghi nhật ký truy cập và áp dụng thời hạn lưu. Lưu thông tin phục hồi quyền/cấu hình qua kênh quản lý bí mật, tách khỏi gói dữ liệu.
 
@@ -48,6 +48,16 @@ Job kiểm danh tính nguồn, dùng snapshot PostgreSQL nhất quán, kiểm da
 
 ## 4. RPO, RTO và rollback
 
+| Hạng mục | Mục tiêu và lịch vận hành |
+| --- | --- |
+| RPO | Tối đa **24 giờ**, tính bằng tuổi của điểm phục hồi đầy đủ đã xác minh tại thời điểm sự cố. |
+| RTO | Tối đa **4 giờ**, tính từ lúc dịch vụ gián đoạn đến lúc xác minh luồng nghiệp vụ thiết yếu và mở lại truy cập nghiệp vụ. |
+| Sao lưu | **02:00 và 14:00 giờ Việt Nam (UTC+7)** mỗi ngày. Trên Windows dùng giờ địa phương tương ứng. Đối chiếu mã thoát và mốc đã xác minh sau mỗi lượt. |
+| Giám sát | Mỗi **15 phút**. Nếu quá **45 phút** chưa có kết quả mới, Ops kiểm tra lịch và tiến trình. |
+| Cảnh báo sao lưu | Từ **18 giờ**, Ops kiểm tra lỗi và chạy bù. Từ **24 giờ** hoặc chưa có mốc xác minh, Ops mở phiếu sự cố, xác định điểm phục hồi gần nhất và theo dõi đến khi xác minh bản sao mới. |
+
+Mốc sao lưu của console chỉ đại diện cho PostgreSQL khi chạy job PostgreSQL. Nếu cấu hình bàn giao cần cả SQLite thuê bao hoặc tệp/POD, tính RPO từ mốc chung của toàn bộ gói đã đối soát theo mục 2. Khi nghiệm thu host đích, xác nhận hai lịch chạy dưới danh tính Ops khi đăng xuất và đo thời gian phục hồi với bản sao đại diện, gồm đối soát và mở lại truy cập. Số đo lab không thay thế lượt kiểm này.
+
 - Tính RPO thực tế từ mốc dữ liệu chung mới nhất đã xác minh đến thời điểm sự cố hoặc khóa ghi chuyển đổi theo phiếu. Tính RTO từ lúc dịch vụ gián đoạn đến lúc luồng nghiệp vụ thiết yếu sẵn sàng, gồm lấy gói, dựng đích, restore, đối soát và đổi tuyến. Ghi cả thời gian dự kiến còn lại khi cân nhắc tiếp tục.
 - Giữ nguồn/endpoint cũ và bản sao đến khi nghiệm thu. Dừng chuyển đổi khi đích sai, checksum hoặc restore lỗi, thiếu dữ liệu/tệp, đối soát hay ACL thất bại, hoặc vượt RPO/RTO đã duyệt. Nếu chưa có ghi mới trên đích và nguồn cũ đã được xác nhận an toàn, phục hồi tuyến/cấu hình cũ rồi kiểm tra trước khi mở ghi. Nếu nguồn cũ lỗi, giữ dịch vụ dừng ghi đến khi chủ hệ thống duyệt điểm phục hồi khác.
 - Nếu đích đã có ghi mới, khóa ghi trước, giữ cả hai trạng thái và đối soát giao dịch phát sinh. Chủ hệ thống duyệt phương án bảo toàn hoặc phát lại các giao dịch trước khi đổi tuyến. Ghi quyết định, mốc dữ liệu thực tế và bằng chứng vào phiếu.
@@ -70,7 +80,7 @@ Mỗi tenant được khóa ghi ở tuyến thử, sao lưu bằng tài khoản 
 
 Đích phục hồi giữ khóa ghi trong thời gian chuyển tuyến. Thao tác ghi thử bằng role ứng dụng chạy trong giao dịch rollback. Sau khi quay về tuyến nguồn, phiếu nhập mới chỉ xuất hiện ở nguồn. Các tiến trình thử đã dừng.
 
-Số đo áp dụng cho dữ liệu tổng hợp và nhánh rollback trước khi đích nhận giao dịch mới. Chủ hệ thống còn cần duyệt RPO/RTO cho cấu hình bàn giao. SQLite và POD/tệp đính kèm cần diễn tập nếu thuộc phạm vi pilot.
+Số đo áp dụng cho dữ liệu tổng hợp và nhánh rollback trước khi đích nhận giao dịch mới. Xác minh mục tiêu tại mục 4 trên cấu hình bàn giao. SQLite và POD/tệp đính kèm cần diễn tập cùng bộ dữ liệu nếu thuộc phạm vi pilot.
 
 ### Phục hồi sổ thuê bao SQLite local
 

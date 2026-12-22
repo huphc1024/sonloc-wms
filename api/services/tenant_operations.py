@@ -8,6 +8,7 @@ import re
 
 MONITOR_PATH = "/api/tenant-monitor"
 CHECK_MAX_AGE = timedelta(minutes=45)
+BACKUP_WARN_AGE = timedelta(hours=18)
 BACKUP_MAX_AGE = timedelta(hours=24)
 
 
@@ -92,8 +93,12 @@ def current_alerts(environment, now):
     backup_at = environment["backup_verified_at"]
     if not backup_at:
         alerts.append("backup_missing")
-    elif now - datetime.fromisoformat(backup_at) > BACKUP_MAX_AGE:
-        alerts.append("backup_overdue")
+    else:
+        age = now - datetime.fromisoformat(backup_at)
+        if age >= BACKUP_MAX_AGE:
+            alerts.append("backup_overdue")
+        elif age >= BACKUP_WARN_AGE:
+            alerts.append("backup_due")
     return alerts
 
 

@@ -36,7 +36,8 @@ const LABELS = {
     monitor_stale: 'Thiếu kết quả kiểm tra định kỳ trong 45 phút',
     unconfigured: 'Thiếu cấu hình kiểm tra trên host',
     plan_mismatch: 'Gói hoặc hạn mức kho bị lệch',
-    backup_missing: 'Chưa ghi mốc sao lưu đã xác minh', backup_overdue: 'Mốc sao lưu đã quá 24 giờ',
+    backup_missing: 'Chưa ghi mốc sao lưu đã xác minh', backup_due: 'Mốc sao lưu đã từ 18 giờ',
+    backup_overdue: 'Mốc sao lưu đã từ 24 giờ',
   },
   en: {
     tenant: 'Company code', company_name: 'Company name', environment: 'Environment',
@@ -60,7 +61,8 @@ const LABELS = {
     monitor_stale: 'No scheduled check in the last 45 minutes',
     unconfigured: 'Monitoring setup is missing on the host',
     plan_mismatch: 'Plan or warehouse limit mismatch',
-    backup_missing: 'No verified backup recorded', backup_overdue: 'Verified backup is over 24 hours old',
+    backup_missing: 'No verified backup recorded', backup_due: 'Verified backup is at least 18 hours old',
+    backup_overdue: 'Verified backup is at least 24 hours old',
   },
 };
 

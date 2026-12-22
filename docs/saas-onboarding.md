@@ -46,7 +46,7 @@ python scripts/check-wms-tenants.py --registry $registry --root $provisionRoot
 & "./scripts/register-tenant-monitor.ps1" -Registry $registry -ProvisionRoot $provisionRoot
 ```
 
-Task Windows chạy mỗi 15 phút bằng danh tính Ops có quyền đọc thư mục cấu hình riêng, đọc/ghi sổ SQLite và chạy bằng quyền đăng nhập theo lô. Tác vụ kiểm các môi trường đã bàn giao ở trạng thái Sẵn sàng. Console tự tải lại mỗi phút. Cột **Cảnh báo** hiển thị lỗi kết nối hoặc xác minh, lệch gói/hạn mức, thiếu lượt kiểm tra trong 45 phút, và mốc sao lưu thiếu hoặc cũ hơn 24 giờ. Cảnh báo hết khi quan sát mới hoặc mốc sao lưu mới đáp ứng điều kiện. Ngưỡng 24 giờ dùng cho theo dõi hiện tại. Công việc tạo bản sao lưu và phê duyệt RPO theo runbook riêng.
+Task Windows chạy mỗi 15 phút bằng danh tính Ops có quyền đọc thư mục cấu hình riêng, đọc/ghi sổ SQLite và chạy bằng quyền đăng nhập theo lô. Tác vụ kiểm các môi trường đã bàn giao ở trạng thái Sẵn sàng. Console tự tải lại mỗi phút. Cột **Cảnh báo** hiển thị lỗi kết nối hoặc xác minh, lệch gói/hạn mức, thiếu lượt kiểm tra trong 45 phút, mốc sao lưu thiếu, cảnh báo sớm từ 18 giờ và quá hạn từ 24 giờ. Cảnh báo hết khi quan sát mới hoặc mốc sao lưu mới đáp ứng điều kiện. Xem lịch sao lưu và mục tiêu phục hồi trong [runbook sao lưu và khôi phục](tp-flow-pilot-backup-restore.md#4-rpo-rto-và-rollback).
 
 ## Tiêu chí nghiệm thu
 

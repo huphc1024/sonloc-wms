@@ -76,7 +76,7 @@ Bản thử tự dừng khoảng 16:12 16/12/2026 giờ Việt Nam. Khi dừng, 
 | TP-010 / M22 | PASS 4/4 khi chạy lại trên Alpha/Beta tổng hợp, build `37f385c` và hạn mức hai kho. Hai runtime pilot local đã xác nhận cùng hạn mức. |
 | TP-011 | Alpha/Beta local đã gán WMS Kho và hạn mức hai kho trong sổ thuê bao vận hành local. Launcher khởi động đúng hai tenant. API xác nhận hạn mức và hành vi tạo kho trên DB thử cách ly. Nếu dùng Compose, chạy container thật và đối chiếu bằng `--verify-plan`. |
 | TP-022 | Hai bản sao Alpha/Beta tổng hợp trên PostgreSQL 18.4 đã qua nâng cấp `098`–`102` cho ứng viên `7b3d499`, gồm chạy lại và khôi phục từ backup. Ops xác nhận đường triển khai cho DB đích. DB có baseline khác hoặc PostgreSQL 16 cần diễn tập riêng. |
-| TP-009 | Đã diễn tập backup, restore và rollback PostgreSQL trên Alpha/Beta tổng hợp. Chủ hệ thống duyệt RPO/RTO và lịch sao lưu cho cấu hình bàn giao. Đã phục hồi SQLite thuê bao local. Xác nhận kho tệp/POD nếu dùng. [Runbook backup/restore](tp-flow-pilot-backup-restore.md) |
+| TP-009 | Đã diễn tập backup, restore và rollback PostgreSQL trên Alpha/Beta tổng hợp. Mục tiêu bàn giao đầu là RPO 24 giờ và RTO 4 giờ. Nghiệm thu lịch giám sát 15 phút và lịch sao lưu 02:00/14:00 giờ Việt Nam trên host đích. Đã phục hồi SQLite thuê bao local. Xác nhận kho tệp/POD nếu dùng. [Runbook backup/restore](tp-flow-pilot-backup-restore.md) |
 | TP-014 / TP-018 | Nhập thử và đối soát bộ CSV tổng hợp Alpha/Beta đã đạt. Chủ nghiệp vụ chốt bộ dữ liệu được dùng, chức năng và danh sách tài khoản. Ops bàn giao quyền và đầu mối hỗ trợ. Test Lead và Ops ký bằng chứng, PM ký GO/NO-GO. |
 
 Nếu một ca được đề xuất **Không áp dụng**, ghi lý do, phạm vi và người duyệt theo ma trận. Giữ quyết định **Chờ duyệt** khi còn thiếu bằng chứng bắt buộc hoặc chữ ký. Khi phát hiện ghi chéo tenant, sai quyền hoặc lệch số liệu, dừng bàn giao và mở phiếu xử lý trước khi chạy lại.
@@ -90,7 +90,7 @@ Nếu một ca được đề xuất **Không áp dụng**, ghi lý do, phạm v
 | --- | --- |
 | Chủ nghiệp vụ và chủ dữ liệu | Tenant, kho và tính năng trong đợt mở, bộ dữ liệu được duyệt và danh sách tài khoản theo vai trò/kho. |
 | Ops/DBA | Hostname Admin/Portal, cách triển khai và đường nâng cấp DB đích, đầu mối hỗ trợ. Nếu hostname/TLS khác lab, chạy lại M06. Nếu bật webhook, xác minh đích HTTPS, Redis và egress theo tenant. Compose đang tạm hoãn. |
-| Chủ hệ thống và Ops | RPO, RTO, lịch backup và dữ liệu thuộc phạm vi phục hồi, gồm SQLite hoặc POD nếu dùng. Lượt PostgreSQL tổng hợp trước đó quan sát 0 giao dịch mất, với tối đa 11,125 giây từ khóa ghi đến smoke API. Ghi kết quả kiểm chứng trên cấu hình đích. |
+| Chủ hệ thống và Ops | Xác nhận đạt RPO 24 giờ và RTO 4 giờ trên phạm vi phục hồi, gồm SQLite hoặc POD nếu dùng. Lượt PostgreSQL tổng hợp trước đó quan sát 0 giao dịch mất, với tối đa 11,125 giây từ khóa ghi đến smoke API. Ghi kết quả kiểm chứng trên cấu hình đích. |
 | Test Lead, Ops và PM | Test Lead và Ops ký bộ bằng chứng cho build và môi trường đã chọn. PM ghi GO hoặc NO-GO, phạm vi, thời điểm và người phụ trách. |
 
 ## TP-022 · Kiểm tra DB Alpha/Beta hiện hữu ngày 16/12/2026
