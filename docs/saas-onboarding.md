@@ -35,7 +35,18 @@ python scripts/onboard-wms-tenant.py $tenantCode --registry $registry --root $pr
 python scripts/onboard-wms-tenant.py $tenantCode --registry $registry --root $provisionRoot record-backup --verified-at $recoveryPoint --reference $backupTicket
 ```
 
-Chỉ ghi mốc sao lưu sau khi hoàn thành kiểm tra gói theo [quy trình sao lưu](tp-flow-pilot-backup-restore.md). Truyền mốc dữ liệu của bản sao đã xác minh dưới dạng ISO 8601 có múi giờ, cùng mã phiếu hoặc manifest nội bộ. Console hiển thị mốc và mã tham chiếu, chưa đánh giá theo RPO hoặc lên lịch sao lưu. Ghi lại cùng mốc và mã là an toàn khi thử lại. Mốc cũ hơn không ghi đè bản đã ghi.
+Chỉ ghi mốc sao lưu sau khi hoàn thành kiểm tra gói theo [quy trình sao lưu](tp-flow-pilot-backup-restore.md). Truyền mốc dữ liệu của bản sao đã xác minh dưới dạng ISO 8601 có múi giờ, cùng mã phiếu hoặc manifest nội bộ. Ghi lại cùng mốc và mã là an toàn khi thử lại. Mốc cũ hơn không ghi đè bản đã ghi.
+
+### Kiểm tra định kỳ và cảnh báo
+
+Khởi động API operator bản mới để cập nhật sổ SQLite. Với tenant cấp mới, script tạo riêng khóa kiểm tra `WMS_TENANT_MONITOR_TOKEN` trong cấu hình riêng của tenant. Với tenant đã có, Ops lưu khóa ngẫu nhiên riêng cho từng tenant theo cùng tên biến trong cấu hình riêng, rồi khởi động lại API. Dùng giá trị URL-safe có ít nhất 32 ký tự, ví dụ tạo bằng `secrets.token_urlsafe(32)` và ghi trực tiếp qua kênh quản lý bí mật của host. Khóa này chỉ đọc được phiên bản API, tình trạng kết nối DB, gói và hạn mức của tenant. Lệnh kiểm tra chỉ gọi cổng loopback đã lưu trong sổ và đối chiếu tên tenant.
+
+```powershell
+python scripts/check-wms-tenants.py --registry $registry --root $provisionRoot
+& "./scripts/register-tenant-monitor.ps1" -Registry $registry -ProvisionRoot $provisionRoot
+```
+
+Task Windows chạy mỗi 15 phút bằng danh tính Ops có quyền đọc thư mục cấu hình riêng, đọc/ghi sổ SQLite và chạy bằng quyền đăng nhập theo lô. Tác vụ kiểm các môi trường đã bàn giao ở trạng thái Sẵn sàng. Console tự tải lại mỗi phút. Cột **Cảnh báo** hiển thị lỗi kết nối hoặc xác minh, lệch gói/hạn mức, thiếu lượt kiểm tra trong 45 phút, và mốc sao lưu thiếu hoặc cũ hơn 24 giờ. Cảnh báo hết khi quan sát mới hoặc mốc sao lưu mới đáp ứng điều kiện. Ngưỡng 24 giờ dùng cho theo dõi hiện tại. Công việc tạo bản sao lưu và phê duyệt RPO theo runbook riêng.
 
 ## Tiêu chí nghiệm thu
 

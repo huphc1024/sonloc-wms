@@ -3,9 +3,7 @@ import argparse
 from contextlib import closing
 from datetime import datetime, timezone
 from getpass import getpass
-from http.client import HTTPConnection, HTTPException
 from importlib.util import module_from_spec, spec_from_file_location
-import json
 import os
 from pathlib import Path
 import re
@@ -21,6 +19,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "api"))
 from services.saas_plans import validate_pilot_tenant
 from services.saas_subscriptions import effective_warehouse_limit, record_environment_history
+from services.tenant_operations import read_runtime, record_probe, runtime_version
 
 
 def provisioner():
@@ -60,31 +59,11 @@ def provision_tenant(db, tenant, output, port, maintenance):
         return "provisioned"
 
 
-def read_runtime(port, token):
-    try:
-        with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as connection:
-            connection.request("GET", "/api/admin/system-info", headers={"Authorization": f"Bearer {token}"})
-            response = connection.getresponse()
-            if response.status != 200:
-                return "unverified", {}
-            report = json.loads(response.read(8193))
-            return ("reachable", report) if isinstance(report, dict) else ("unverified", {})
-    except (OSError, HTTPException):
-        return "unavailable", {}
-    except ValueError:
-        return "unverified", {}
-
-
 def admin_token():
     token = os.getenv("WMS_PILOT_VERIFY_TOKEN", "").strip() or getpass("Tenant Admin token: ").strip()
     if not token:
         raise ValueError("An Admin token is required.")
     return token
-
-
-def runtime_version(report):
-    version = report.get("version")
-    return version if isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,79}", version) else None
 
 
 def verify_tenant(db, tenant):
@@ -124,34 +103,7 @@ def check_runtime(db, tenant):
     row = db.execute("SELECT api_port FROM tenant_onboarding WHERE tenant=? AND status='ready'", (tenant,)).fetchone()
     if not row:
         raise ValueError("Verify the onboarding before checking this tenant.")
-    token = admin_token()
-    checked_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-    status, report = read_runtime(row["api_port"], token)
-    plan = report.get("service_plan")
-    code, limit, version = None, None, None
-    if status == "reachable":
-        if not isinstance(plan, dict) or plan.get("tenant") != tenant or plan.get("managed") is not True:
-            status = "unverified"
-        else:
-            code = plan.get("code")
-            limit = plan.get("active_warehouse_limit")
-            version = runtime_version(report)
-            if (not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", code)
-                    or type(limit) is not int or not 1 <= limit <= 2147483647 or not version):
-                status = "unverified"
-    if status != "reachable":
-        code, limit, version = None, None, None
-    with db:
-        db.execute("""
-            INSERT INTO tenant_operations (tenant, checked_at, probe_status, runtime_version, runtime_plan, runtime_warehouse_limit)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT (tenant) DO UPDATE SET
-                checked_at=excluded.checked_at, probe_status=excluded.probe_status,
-                runtime_version=excluded.runtime_version, runtime_plan=excluded.runtime_plan,
-                runtime_warehouse_limit=excluded.runtime_warehouse_limit
-            WHERE tenant_operations.checked_at IS NULL OR excluded.checked_at > tenant_operations.checked_at
-        """, (tenant, checked_at, status, version, code, limit))
-    return status
+    return record_probe(db, tenant, row["api_port"], admin_token())
 
 
 def record_backup(db, tenant, verified_at, reference):

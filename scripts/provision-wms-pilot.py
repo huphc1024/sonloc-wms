@@ -81,7 +81,10 @@ def provision(tenant, api_port, output, settings, db_password, admin_password, *
                             "WMS_PILOT_TENANT": tenant,
                             "WMS_SERVICE_PLAN": "warehouse",
                             "WMS_ACTIVE_WAREHOUSE_LIMIT": "1",
-                            **({"WMS_DELIVERY_TRIPS_ENABLED": "1"} if onboarding else {}),
+                            **({
+                                "WMS_DELIVERY_TRIPS_ENABLED": "1",
+                                "WMS_TENANT_MONITOR_TOKEN": secrets.token_urlsafe(32),
+                            } if onboarding else {}),
                             "CELERY_BROKER_URL": "",
                             "CELERY_RESULT_BACKEND": "",
                             "PYTHON_DOTENV_DISABLED": "1",

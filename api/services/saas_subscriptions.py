@@ -12,6 +12,7 @@ from sqlalchemy import text
 from services.saas_plans import SERVICE_PLANS
 
 from services.subscription_lifecycle import subscription_lifecycle, subscription_today
+from services.tenant_operations import current_alerts
 
 
 class SubscriptionQuotaRequiresPlan(ValueError):
@@ -122,7 +123,9 @@ def initialize_subscription_database(path):
                 runtime_plan TEXT,
                 runtime_warehouse_limit INTEGER,
                 backup_verified_at TEXT,
-                backup_reference TEXT
+                backup_reference TEXT,
+                scheduled_checked_at TEXT,
+                scheduled_probe_status TEXT
             );
             CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
                 ON tenant_environment_history(tenant, id DESC);
@@ -150,6 +153,11 @@ def initialize_subscription_database(path):
         payment_columns = {row[1] for row in db.execute("PRAGMA table_info(renewal_payments)")}
         if "gross_vnd" not in payment_columns:
             db.execute("ALTER TABLE renewal_payments ADD COLUMN gross_vnd INTEGER")
+        operations_columns = {row[1] for row in db.execute("PRAGMA table_info(tenant_operations)")}
+        if "scheduled_checked_at" not in operations_columns:
+            db.execute("ALTER TABLE tenant_operations ADD COLUMN scheduled_checked_at TEXT")
+        if "scheduled_probe_status" not in operations_columns:
+            db.execute("ALTER TABLE tenant_operations ADD COLUMN scheduled_probe_status TEXT")
         if "discount_bps" not in payment_columns:
             db.execute("ALTER TABLE renewal_payments ADD COLUMN discount_bps INTEGER CHECK (discount_bps BETWEEN 0 AND 10000)")
 
@@ -252,13 +260,15 @@ def list_tenant_environments(tenant):
             SELECT env.*, sub.renewal_date, sub.payment_status, onboarding.status AS onboarding_status,
                    sub.plan_code, sub.active_warehouse_limit,
                    ops.checked_at, ops.probe_status, ops.runtime_version, ops.runtime_plan,
-                   ops.runtime_warehouse_limit, ops.backup_verified_at, ops.backup_reference
+                   ops.runtime_warehouse_limit, ops.backup_verified_at, ops.backup_reference,
+                   ops.scheduled_checked_at, ops.scheduled_probe_status
             FROM tenant_environments env
             LEFT JOIN subscriptions sub ON sub.tenant = env.tenant
             LEFT JOIN tenant_onboarding onboarding ON onboarding.tenant = env.tenant
             LEFT JOIN tenant_operations ops ON ops.tenant = env.tenant
             ORDER BY env.tenant
         """)]
+        now = datetime.now(timezone.utc)
         for environment in environments:
             plan = SERVICE_PLANS.get(environment["plan_code"])
             limit = effective_warehouse_limit(environment) if plan else None
@@ -268,6 +278,7 @@ def list_tenant_environments(tenant):
                 == (environment["plan_code"], limit)
                 if environment["probe_status"] == "reachable" and plan else None
             )
+            environment["alert_codes"] = current_alerts(environment, now)
         history = [
             {**row, "previous": json.loads(row["previous"]) if row["previous"] else None,
              "current": json.loads(row["current"])}

@@ -16,6 +16,24 @@ SYSTEM_INFO = "/api/admin/system-info"
 WAREHOUSES = "/api/admin/warehouses"
 
 
+def test_tenant_monitor_requires_its_own_key_even_after_subscription_ends(tenant, monkeypatch):
+    key = "m" * 43
+    monkeypatch.setenv("WMS_TENANT_MONITOR_TOKEN", key)
+    client = tenant(policy={"renewal_date": "2027-02-01", "grace_days": 3, "service_ended": True})
+    path = "/api/tenant-monitor"
+    assert client.get(path).status_code == 404
+    assert client.get(path, headers={"Authorization": f"Bearer {'x' * 43}"}).status_code == 404
+    response = client.get(path, headers={"Authorization": f"Bearer {key}"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json["service_plan"] == {
+        "tenant": "alpha", "managed": True, "code": "warehouse", "active_warehouse_limit": 2,
+    }
+    assert client.get("/api/health").json == {"status": "ok", "service": "sentry-wms"}
+    unmanaged = tenant(managed=False)
+    assert unmanaged.get(path, headers={"Authorization": f"Bearer {key}"}).status_code == 404
+
+
 @pytest.fixture
 def tenant(monkeypatch):
     def client(*, managed=True, policy=None, limit=2):

@@ -3,6 +3,7 @@ Sơn Lộc WMS - Flask API Entry Point
 """
 
 import logging
+from hmac import compare_digest
 import os
 import sys
 import uuid
@@ -15,6 +16,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
 from services.subscription_lifecycle import parse_subscription_policy, subscription_lifecycle, subscription_today
+from services.tenant_operations import MONITOR_PATH, valid_monitor_token
 
 load_dotenv()
 
@@ -194,7 +196,7 @@ def create_app():
             "/api/auth/login", "/api/auth/logout", "/api/auth/refresh", "/api/auth/change-password",
             "/api/portal/auth/login", "/api/portal/auth/logout", "/api/portal/auth/change-password",
         }
-        ended_exempt = {"/api/health", "/api/auth/logout", "/api/portal/auth/logout"}
+        ended_exempt = {"/api/health", MONITOR_PATH, "/api/auth/logout", "/api/portal/auth/logout"}
 
         @app.before_request
         def enforce_subscription_policy():
@@ -639,24 +641,45 @@ def create_app():
     from middleware.auth_middleware import require_auth as _require_auth
     from middleware.auth_middleware import require_role as _require_role
     from flask import jsonify as _jsonify
+    from version import __version__ as _code_version
+
+    def runtime_service_plan():
+        return {
+            "tenant": app.config["WMS_PILOT_TENANT"],
+            "managed": app.config["WMS_PILOT_MANAGED"],
+            "code": app.config["WMS_SERVICE_PLAN"],
+            "active_warehouse_limit": app.config.get("WMS_ACTIVE_WAREHOUSE_LIMIT"),
+        }
+
+    monitor_token = os.getenv("WMS_TENANT_MONITOR_TOKEN", "")
+    if managed_pilot and valid_monitor_token(monitor_token):
+        @app.get(MONITOR_PATH)
+        def tenant_monitor():
+            auth = request.authorization
+            supplied = auth.token if auth and auth.type == "bearer" else None
+            if not valid_monitor_token(supplied) or not compare_digest(supplied, monitor_token):
+                return {"error": "not_found"}, 404
+            try:
+                with engine.connect() as connection:
+                    database = connection.scalar(text("SELECT current_database()"))
+            except SQLAlchemyError:
+                database = None
+            if database != f"wms_pilot_{pilot_tenant}":
+                return {"status": "unavailable"}, 503, {"Cache-Control": "no-store"}
+            report = {"version": _code_version, "service_plan": runtime_service_plan()}
+            return report, 200, {"Cache-Control": "no-store"}
 
     @app.route("/api/admin/system-info", methods=["GET"])
     @_require_auth
     @_require_role("ADMIN")
     def system_info():
-        from version import __version__ as _code_version
         return _jsonify(
             {
                 "proxy_fix_active": app.config.get(
                     "PROXY_FIX_ACTIVE", False
                 ),
                 "version": _code_version,
-                "service_plan": {
-                    "tenant": app.config["WMS_PILOT_TENANT"],
-                    "managed": app.config["WMS_PILOT_MANAGED"],
-                    "code": app.config["WMS_SERVICE_PLAN"],
-                    "active_warehouse_limit": app.config.get("WMS_ACTIVE_WAREHOUSE_LIMIT"),
-                },
+                "service_plan": runtime_service_plan(),
             }
         )
 

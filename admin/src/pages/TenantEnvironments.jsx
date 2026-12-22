@@ -32,6 +32,11 @@ const LABELS = {
     active_warehouse_limit: 'Hạn mức kho', expected_plan: 'Gói trong sổ thuê bao',
     plan_in_sync: 'Đồng bộ gói và hạn mức', synced: 'Khớp', mismatch: 'Lệch',
     backup_verified_at: 'Mốc sao lưu đã xác minh', backup_reference: 'Mã hồ sơ sao lưu',
+    alerts: 'Cảnh báo', scheduled_checked_at: 'Lần kiểm tra định kỳ',
+    monitor_stale: 'Thiếu kết quả kiểm tra định kỳ trong 45 phút',
+    unconfigured: 'Thiếu cấu hình kiểm tra trên host',
+    plan_mismatch: 'Gói hoặc hạn mức kho bị lệch',
+    backup_missing: 'Chưa ghi mốc sao lưu đã xác minh', backup_overdue: 'Mốc sao lưu đã quá 24 giờ',
   },
   en: {
     tenant: 'Company code', company_name: 'Company name', environment: 'Environment',
@@ -51,6 +56,11 @@ const LABELS = {
     active_warehouse_limit: 'Warehouse limit', expected_plan: 'Plan in subscription registry',
     plan_in_sync: 'Plan and limit sync', synced: 'In sync', mismatch: 'Mismatch',
     backup_verified_at: 'Verified backup time', backup_reference: 'Backup record ID',
+    alerts: 'Alerts', scheduled_checked_at: 'Last scheduled check',
+    monitor_stale: 'No scheduled check in the last 45 minutes',
+    unconfigured: 'Monitoring setup is missing on the host',
+    plan_mismatch: 'Plan or warehouse limit mismatch',
+    backup_missing: 'No verified backup recorded', backup_overdue: 'Verified backup is over 24 hours old',
   },
 };
 
@@ -74,6 +84,11 @@ export default function TenantEnvironments() {
   };
   const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const timer = setInterval(() => setReload((value) => value + 1), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -181,6 +196,9 @@ export default function TenantEnvironments() {
     { key: 'status', label: labels.status, render: (row) => display('status', row.status) },
     { key: 'onboarding_status', label: provisionLabels.progress, render: (row) => provisionLabels[row.onboarding_status] || '—' },
     { key: 'probe_status', label: labels.operations, render: (row) => labels[row.probe_status] || labels.unchecked },
+    { key: 'alert_codes', label: labels.alerts, render: (row) => row.alert_codes?.length
+      ? <ul style={{ marginBlock: 0, paddingInlineStart: 18 }}>{row.alert_codes.map((code) => <li key={code}>{labels[code]}</li>)}</ul>
+      : '—' },
     ...VERSION_FIELDS.map((field) => ({ key: field, label: labels[field], render: (row) => display(field, row[field]) })),
     { key: 'renewal_date', label: labels.renewal_date, render: (row) => display('renewal_date', row.renewal_date) },
     { key: 'payment_status', label: labels.payment_status, render: (row) => display('payment_status', row.payment_status) },
@@ -265,6 +283,7 @@ export default function TenantEnvironments() {
             {[
               ['checked_at', operatingTenant.checked_at
                 ? `${labels[operatingTenant.probe_status]} · ${localTime(operatingTenant.checked_at)}` : labels.unchecked],
+              ['scheduled_checked_at', localTime(operatingTenant.scheduled_checked_at)],
               ['runtime_version', operatingTenant.runtime_version],
               ['runtime_plan', planSummary(operatingTenant.runtime_plan, operatingTenant.runtime_warehouse_limit)],
               ['expected_plan', planSummary(operatingTenant.plan_code, operatingTenant.active_warehouse_limit)],

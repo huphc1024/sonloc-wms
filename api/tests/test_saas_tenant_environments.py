@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from threading import Thread
@@ -16,6 +16,7 @@ from routes.admin import admin_bp
 from services.auth_service import generate_token
 from services.saas_subscriptions import initialize_subscription_database
 from services import subscription_plan_changes
+from services import tenant_operations
 
 
 @pytest.fixture
@@ -31,6 +32,11 @@ def console(tmp_path, monkeypatch):
                 revision INTEGER NOT NULL
             );
             INSERT INTO subscriptions VALUES ('alpha', '2027-01-10', 'paid', 1);
+            CREATE TABLE tenant_operations (
+                tenant TEXT PRIMARY KEY REFERENCES tenant_environments(tenant), checked_at TEXT, probe_status TEXT,
+                runtime_version TEXT, runtime_plan TEXT, runtime_warehouse_limit INTEGER,
+                backup_verified_at TEXT, backup_reference TEXT
+            );
         """)
     initialize_subscription_database(path)
     initialize_subscription_database(path)
@@ -424,3 +430,67 @@ def test_operator_observes_runtime_and_verified_backups_per_tenant(console, monk
             server.server_close()
         assert script.check_runtime(db, "demo") == "unavailable"
         assert rows()["demo"]["backup_reference"] == "BACKUP-1"
+
+
+def test_scheduled_monitor_opens_and_clears_tenant_alerts(console, monkeypatch, tmp_path):
+    client, operator, customer_admin = console
+    registry = client.application.config["WMS_SAAS_DATABASE"]
+    spec = spec_from_file_location("wms_monitor", Path(__file__).resolve().parents[2] / "scripts/check-wms-tenants.py")
+    monitor = module_from_spec(spec)
+    spec.loader.exec_module(monitor)
+    for tenant in ("demo", "other"):
+        payload = {"tenant": tenant, "company_name": tenant, "plan_code": "warehouse", "renewal_date": "2027-01-10"}
+        assert client.post(ENDPOINT + "/onboarding", json=payload, headers=operator).status_code == 200
+    assert client.get(ENDPOINT, headers=customer_admin).status_code == 403
+
+    def alerts(tenant="demo"):
+        return next(row["alert_codes"] for row in client.get(ENDPOINT, headers=operator).json["environments"]
+                    if row["tenant"] == tenant)
+
+    token = "f" * 43
+    plans = {"tenant": "demo", "managed": True, "code": "warehouse", "active_warehouse_limit": 1}
+    status = "reachable"
+
+    def probe(port, supplied, path):
+        assert (port, supplied, path) == (5520, token, tenant_operations.MONITOR_PATH)
+        return status, {"version": "1.2.3", "service_plan": plans}
+
+    monkeypatch.setattr(tenant_operations, "read_runtime", probe)
+    with closing(sqlite3.connect(registry)) as db:
+        with db:
+            db.execute("UPDATE tenant_onboarding SET status='ready', api_port=5520 WHERE tenant='demo'")
+            db.execute("UPDATE tenant_environments SET status='ready' WHERE tenant='demo'")
+        assert alerts() == ["monitor_stale", "backup_missing"] and alerts("other") == []
+        assert monitor.run_checks(db, tmp_path) == {"demo": "unconfigured"}
+        assert alerts() == ["unconfigured", "backup_missing"]
+        folder = tmp_path / "demo"
+        folder.mkdir()
+        (folder / ".env").write_text(f"WMS_PILOT_TENANT=demo\nFLASK_PORT=5520\nWMS_TENANT_MONITOR_TOKEN={token}\n")
+        assert monitor.run_checks(db, tmp_path) == {"demo": "reachable"}
+        assert alerts() == ["backup_missing"]
+        with db:
+            now = datetime.now(timezone.utc)
+            db.execute("UPDATE tenant_operations SET backup_verified_at=? WHERE tenant='demo'", ((now-timedelta(hours=25)).isoformat(),))
+            db.execute("UPDATE subscriptions SET active_warehouse_limit=2 WHERE tenant='demo'")
+        assert alerts() == ["plan_mismatch", "backup_overdue"]
+        status = "unavailable"
+        for _ in range(2):
+            assert monitor.run_checks(db, tmp_path) == {"demo": "unavailable"}
+            assert alerts() == ["unavailable", "backup_overdue"]
+        status = "reachable"
+        plans["tenant"] = "other"
+        assert monitor.run_checks(db, tmp_path) == {"demo": "unverified"}
+        assert alerts() == ["unverified", "backup_overdue"]
+        plans.update(tenant="demo", active_warehouse_limit=2)
+        assert monitor.run_checks(db, tmp_path) == {"demo": "reachable"}
+        with db:
+            db.execute("UPDATE tenant_operations SET backup_verified_at=? WHERE tenant='demo'", (now.isoformat(),))
+        assert alerts() == []
+        with db:
+            db.execute("UPDATE tenant_operations SET scheduled_checked_at=? WHERE tenant='demo'",
+                       ((now-timedelta(minutes=46)).isoformat(),))
+        assert alerts() == ["monitor_stale"]
+        with db:
+            db.execute("UPDATE tenant_environments SET status='suspended' WHERE tenant='demo'")
+        assert monitor.run_checks(db, tmp_path) == {} and alerts() == []
+        assert token.encode() not in registry.read_bytes()
