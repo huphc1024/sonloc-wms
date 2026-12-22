@@ -110,6 +110,8 @@ Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và 
 
 **Diễn tập RTO bổ sung trên Windows local.** Bản PostgreSQL giả trên ứng viên `6e6f333` được khôi phục sang DB mới trên cụm đã chạy. Restore mất 3,531 giây. Từ mốc mô phỏng sự cố đến đọc API có xác thực mất 14,516 giây, đến tạo và đối soát đơn nhập thành công mất 15,313 giây. Nguồn giữ nguyên. Phạm vi đo là PostgreSQL và API loopback, không có SQLite, kho tệp hoặc đổi tuyến thật. Cả hai script đăng ký lịch sao lưu và giám sát chạy khi đăng xuất bị Windows từ chối `0x80070005` với tài khoản local. API và PostgreSQL thử đã dừng. Host đích và quyền Ops vẫn chờ xác nhận. [Số đo](outputs/tmp/rto-local-5ye61a5v/evidence.json) · [Kết quả đăng ký lịch](outputs/tmp/rto-local-5ye61a5v/scheduler.json)
 
+**Host nghiệm thu thử đã xác nhận.** Chủ dự án chọn máy Windows hiện tại `phuoclh-lap1`. Số đo 15,313 giây ở trên là kết quả trên host thử đã chọn. Hai script S4U bị từ chối `0x80070005`. Lượt kiểm tra riêng bằng `schtasks /Create /NP` cũng trả Access is denied và không tạo task. Chưa có bằng chứng lịch chạy khi đăng xuất. Cần quyền đăng ký tác vụ không phụ thuộc phiên đăng nhập và quyền đăng nhập theo lô cho tài khoản Ops để hoàn tất bước này. [Kết quả kiểm tra dòng lệnh](outputs/tmp/rto-local-5ye61a5v/scheduler-np.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
