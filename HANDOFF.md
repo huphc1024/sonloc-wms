@@ -80,6 +80,10 @@
 
 13. **Chiết khấu thuê bao và cước chuyến theo tenant.** Hoàn tất tại `0e2df14`. Có tỷ lệ mặc định và ghi đè theo giao dịch, kể cả 0%. Tiền giảm làm tròn nửa lên đến đồng. Link đã tạo và cước đã chốt giữ số gốc, tỷ lệ và tiền giảm. Chiết khấu vận tải áp vào cước thu chủ hàng, CSV thêm ba cột đối soát. 34 ca thuê bao, 9 ca vận tải trên PostgreSQL và 23 ca Admin đạt, build đạt. Migration `103` chạy hai lần trong lab và giữ số chốt cũ. Áp migration trước khi triển khai API chuyến giao. PayOS thật vẫn hoãn. [Hướng dẫn và cách tính](../tp-flow-main/docs/saas-discounts.md)
 
+14. **Theo dõi vận hành sau bàn giao.** Hoàn tất tại `638002f`. Operator mở mã doanh nghiệp trong Môi trường doanh nghiệp để xem lần kiểm tra API, phiên bản đang chạy, gói và hạn mức thực tế so với sổ thuê bao, cùng mốc và mã hồ sơ sao lưu Ops đã xác minh. CLI trên host cập nhật các kết quả này. Console hiển thị ảnh chụp theo thời điểm, chưa có lịch kiểm tra tự động hoặc đánh giá RPO. SQLite tự bổ sung bảng khi API operator khởi động. 15 ca backend, 10 ca Admin và build đạt. Đã thử cấp tenant mới, kiểm API đang chạy, ghi mốc từ bản sao PostgreSQL tổng hợp, phát hiện lệch hạn mức và ghi nhận mất kết nối. Lab đã dừng. [Hướng dẫn](../tp-flow-main/docs/saas-onboarding.md#theo-dõi-sau-bàn-giao) · [Bằng chứng](outputs/tmp/saas-operations-e2e-1hbz3hzz/evidence.json)
+
+Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu POD và bảng giá với khách, quyết định pilot, chạy Compose trên host có daemon và giao dịch thử payOS thật. Pilot, Compose và payOS thật đang hoãn theo yêu cầu.
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
