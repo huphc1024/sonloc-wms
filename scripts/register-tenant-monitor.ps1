@@ -17,8 +17,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "Tenant monitor configuration check failed."
 }
 
-$arguments = '"{0}" --registry "{1}" --root "{2}"' -f $runner, $registryPath, (Join-Path $provisionPath ".")
-$action = New-ScheduledTaskAction -Execute $pythonPath -Argument $arguments
+$arguments = '-B -u "{0}" --registry "{1}" --root "{2}"' -f $runner, $registryPath, (Join-Path $provisionPath ".")
+$action = New-ScheduledTaskAction -Execute $pythonPath -Argument $arguments -WorkingDirectory $PSScriptRoot
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $logonType = if ($Interactive) { "Interactive" } else { "S4U" }
