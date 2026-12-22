@@ -104,7 +104,9 @@ Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu P
 
 55 ca Admin đạt trong sáu bộ kiểm tra vận tải, thuê bao, tổng quan dịch vụ, vận hành tenant, RMA và chuyển kho. [Log Admin](outputs/tmp/final-saas-acceptance-y_3dsq1l/admin-tests-retry.log)
 
-Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và sao lưu bằng tài khoản Ops, cùng RPO/RTO được duyệt. Vận tải cần POD và bảng giá khách được duyệt. Pilot, Compose và PayOS thật giữ trạng thái hoãn. Kết quả tổng hợp áp dụng cho dữ liệu giả.
+**Mục tiêu vận hành đợt đầu** được ghi ở `6e6f333`. RPO tối đa 24 giờ, RTO tối đa 4 giờ. Sao lưu 02:00 và 14:00 giờ Việt Nam. Giám sát mỗi 15 phút, báo khi quá 45 phút thiếu kết quả. Console cảnh báo mốc sao lưu từ 18 giờ và quá hạn từ 24 giờ. Tám ca kiểm tra ngưỡng và kiểm thử Admin đạt. [Runbook](../tp-flow-main/docs/tp-flow-pilot-backup-restore.md#4-rpo-rto-và-rollback)
+
+Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và sao lưu bằng tài khoản Ops khi đăng xuất, cùng khả năng đạt RPO/RTO trên bộ dữ liệu bàn giao. Vận tải cần POD và bảng giá khách được duyệt. Pilot, Compose và PayOS thật giữ trạng thái hoãn. Kết quả tổng hợp áp dụng cho dữ liệu giả.
 
 ## Lịch sử các lượt bàn giao
 
