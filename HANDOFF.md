@@ -108,6 +108,8 @@ Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu P
 
 Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và sao lưu bằng tài khoản Ops khi đăng xuất, cùng khả năng đạt RPO/RTO trên bộ dữ liệu bàn giao. Vận tải cần POD và bảng giá khách được duyệt. Pilot, Compose và PayOS thật giữ trạng thái hoãn. Kết quả tổng hợp áp dụng cho dữ liệu giả.
 
+**Diễn tập RTO bổ sung trên Windows local.** Bản PostgreSQL giả trên ứng viên `6e6f333` được khôi phục sang DB mới trên cụm đã chạy. Restore mất 3,531 giây. Từ mốc mô phỏng sự cố đến đọc API có xác thực mất 14,516 giây, đến tạo và đối soát đơn nhập thành công mất 15,313 giây. Nguồn giữ nguyên. Phạm vi đo là PostgreSQL và API loopback, không có SQLite, kho tệp hoặc đổi tuyến thật. Cả hai script đăng ký lịch sao lưu và giám sát chạy khi đăng xuất bị Windows từ chối `0x80070005` với tài khoản local. API và PostgreSQL thử đã dừng. Host đích và quyền Ops vẫn chờ xác nhận. [Số đo](outputs/tmp/rto-local-5ye61a5v/evidence.json) · [Kết quả đăng ký lịch](outputs/tmp/rto-local-5ye61a5v/scheduler.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
