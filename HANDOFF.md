@@ -98,6 +98,14 @@ Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu P
 4. **P1 · Đối chiếu vận tải với dữ liệu khách.** Dùng POD và bảng giá đã được duyệt để đối chiếu cước thu/trả, phụ phí và chiết khấu trước khi áp dụng vận tải cho khách đầu tiên.
 5. **P2 · PayOS thật.** Thử webhook, giao dịch thử và đối soát khi có kênh được duyệt. Có thể bàn giao WMS dùng gia hạn thủ công nếu thanh toán tự động chưa thuộc phạm vi phát hành đầu.
 
+### Nghiệm thu tổng hợp trước bàn giao
+
+Ứng viên `0c5073e` đã qua diễn tập PostgreSQL 18.4 trên hai bản sao Alpha/Beta tổng hợp. Cả hai nâng cấp từ 098 đến 104, giữ dữ liệu 79 bảng và 63 sequence mỗi tenant, khớp cấu trúc cài mới trong phạm vi kiểm, chạy lại ổn định và phục hồi về mốc cũ được. Manifest khớp 97 migration. 61 ca API và 43 ca công cụ DB/script đạt. Bản phục hồi riêng của SQLite operator khớp đủ 10 bảng và qua kiểm tra toàn vẹn. Build Admin và Portal đạt. PostgreSQL thử đã dừng. [Bằng chứng nâng cấp](outputs/tmp/final-saas-acceptance-y_3dsq1l/evidence.json) · [Đối soát SQLite](outputs/tmp/final-saas-acceptance-y_3dsq1l/operator-restore.json)
+
+55 ca Admin đạt trong sáu bộ kiểm tra vận tải, thuê bao, tổng quan dịch vụ, vận hành tenant, RMA và chuyển kho. [Log Admin](outputs/tmp/final-saas-acceptance-y_3dsq1l/admin-tests-retry.log)
+
+Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và sao lưu bằng tài khoản Ops, cùng RPO/RTO được duyệt. Vận tải cần POD và bảng giá khách được duyệt. Pilot, Compose và PayOS thật giữ trạng thái hoãn. Kết quả tổng hợp áp dụng cho dữ liệu giả.
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
