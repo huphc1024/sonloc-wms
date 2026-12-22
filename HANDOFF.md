@@ -86,6 +86,8 @@
 
 - **Nghiệm thu tenant giả sau nâng cấp 104.** Cấp `rate104_demo` từ schema 103 tại `638002f`, áp 104 hai lần và giữ tài khoản Admin. Sau đó chạy API `34462e7`, nhập và cất 5 đơn vị, xuất 3 đơn vị, giao 8 + 2 kiện có POD rồi chốt theo `RATE-DEMO-104`. Cước thu trước chiết khấu 125.000 VND, giảm 12.500 VND, thu cuối 112.500 VND và trả 82.000 VND. CSV khớp API, tồn còn 2 đơn vị, gửi lại không ghi trùng. Chặn chốt khi thiếu quyền Billing hoặc khi ghi đè giá thiếu lý do. API và PostgreSQL thử đã dừng. [Bằng chứng](outputs/tmp/tenant-rate-104-u1m99yo8/rate-104-evidence.json)
 
+16. **Kiểm tra định kỳ và cảnh báo tenant.** Đã triển khai tại `3179b7f`. Job kiểm API/PostgreSQL mỗi 15 phút cho tenant đã bàn giao, dùng khóa theo tenant. Console tự cập nhật mỗi phút và báo mất kết nối, lỗi xác minh, lệch gói/hạn mức, thiếu kết quả kiểm tra trong 45 phút và mốc sao lưu thiếu hoặc quá 24 giờ. Cảnh báo tự hết khi điều kiện được khắc phục. SQLite cập nhật khi khởi động operator API. 28 ca backend, 1 ca Admin và build đạt. Luồng chạy job trực tiếp trên tenant PostgreSQL giả đã xác minh trạng thái bình thường, lệch gói, sao lưu quá hạn, phục hồi và mất kết nối. Task Scheduler từ chối đăng ký tác vụ lab bằng mã `0x80070005` cho tài khoản hiện tại. Đăng ký lịch thật còn cần tài khoản Ops có quyền đăng nhập theo lô. API và PostgreSQL thử đã dừng. [Hướng dẫn](../tp-flow-main/docs/saas-onboarding.md#kiểm-tra-định-kỳ-và-cảnh-báo) · [Bằng chứng](outputs/tmp/tenant-monitor-e2e-verified-147y6wep/monitor-evidence.json)
+
 Các mục cần dữ liệu hoặc môi trường thật gồm đối chiếu POD và bảng giá với khách, quyết định pilot, chạy Compose trên host có daemon và giao dịch thử payOS thật. Pilot, Compose và payOS thật đang hoãn theo yêu cầu.
 
 ## Lịch sử các lượt bàn giao
