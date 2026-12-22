@@ -19,7 +19,7 @@ function response(data, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => data };
 }
 
-function wire({ allowed = true, canSettle = true, status = 'draft', hasTrip = true, declared = true } = {}) {
+function wire({ allowed = true, canSettle = true, status = 'draft', hasTrip = true, declared = true, quotes } = {}) {
   const trip = {
     trip_id: 1, trip_number: number, warehouse_id: 4, warehouse_code: 'WH-A',
     carrier_name: 'Carrier A', vehicle_plate: null, status, planned_packages: 10,
@@ -38,6 +38,7 @@ function wire({ allowed = true, canSettle = true, status = 'draft', hasTrip = tr
       trip: { ...trip }, stops: [{ ...stop, attempts: [...stop.attempts] }],
       can_dispatch: trip.status === 'draft', can_record_delivery: trip.status === 'dispatched',
       can_settle: canSettle && trip.status === 'delivered',
+      rate_quotes: quotes,
     });
     if (path === `${root}/warehouses`) return response({ warehouses: [
       { warehouse_id: 4, warehouse_code: 'WH-A', warehouse_name: 'Source A' },
@@ -47,6 +48,7 @@ function wire({ allowed = true, canSettle = true, status = 'draft', hasTrip = tr
       { so_id: 21, so_number: 'SO-021', customer_name: 'Customer A', delivery_address: 'Destination A' },
     ] });
     if (path.startsWith(`${root}/eligible-orders?`)) return response({ orders: [] });
+    if (path.startsWith(`${root}/rate-cards?`)) return response({ rate_cards: [] });
     if (path.startsWith(`${root}/settlements.csv`)) return { ...response({}), blob: async () => new Blob(['trip_number']) };
     return response({});
   });
@@ -240,6 +242,56 @@ describe('Delivery trips Admin', () => {
     expect(detail.queryByText('Declared customer charge (VND)')).not.toBeInTheDocument();
     expect(detail.queryByRole('button', { name: 'Settle freight' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download settlements CSV' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Customer rate cards' })).not.toBeInTheDocument();
+  });
+
+  it('publishes a customer rate version in the source warehouse', async () => {
+    wire();
+    opening();
+    fireEvent.click(await screen.findByRole('button', { name: 'Customer rate cards' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Customer rate cards' }));
+    await dialog.findByRole('option', { name: /WH-A/ });
+    change(dialog, 'Source warehouse', '4');
+    fireEvent.click(dialog.getByRole('button', { name: 'Add rate version' }));
+    change(dialog, 'Rate card code', 'RATE-1');
+    change(dialog, 'Customer code on sales orders', 'CUST-1');
+    change(dialog, 'Carrier', 'Carrier A');
+    change(dialog, 'Route code', 'ROUTE-1');
+    change(dialog, 'Effective from', '2026-12-01');
+    change(dialog, 'Customer per package (VND)', '12000');
+    change(dialog, 'Carrier per package (VND)', '8000');
+    fireEvent.click(dialog.getByRole('button', { name: 'Save rate version' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledExactlyOnceWith(`${root}/rate-cards`, {
+      warehouse_id: 4, rate_card_code: 'RATE-1', customer_code: 'CUST-1', carrier_name: 'Carrier A',
+      route_code: 'ROUTE-1', effective_from: '2026-12-01', effective_to: null,
+      package_receivable_vnd: 12000, package_payable_vnd: 8000, redelivery_receivable_vnd: 0, redelivery_payable_vnd: 0,
+    }));
+  });
+
+  it('prefills the selected route, charges approved redelivery once and requires a reason for overriding the quote', async () => {
+    wire({ status: 'delivered', declared: false, quotes: [{
+      rate_card_id: 7, rate_card_code: 'RATE-1', route_code: 'ROUTE-1', dispatch_date: '2026-12-18',
+      packages: 10, package_receivable_vnd: 12000, package_payable_vnd: 8000, base_receivable_vnd: 120000,
+      base_payable_vnd: 80000, redelivery_receivable_vnd: 5000, redelivery_payable_vnd: 2000, can_add_redelivery: true,
+    }] });
+    opening();
+    const detail = await openDetail();
+    const form = within(detail.getByRole('form', { name: 'Freight settlement' }));
+    change(form, 'Customer rate cards', '7');
+    expect(form.getByLabelText('Final customer charge (VND)')).toHaveValue(120000);
+    fireEvent.click(form.getByRole('checkbox', { name: /Approve redelivery surcharge/ }));
+    expect(form.getByLabelText('Final carrier payment (VND)')).toHaveValue(82000);
+    change(form, 'Final customer charge (VND)', '126000');
+    fireEvent.click(form.getByRole('button', { name: 'Settle freight' }));
+    expect(detail.getByRole('alert')).toHaveTextContent('Enter a reason');
+    expect(api.post).not.toHaveBeenCalled();
+    change(form, 'Final customer charge (VND)', '125000');
+    fireEvent.click(form.getByRole('button', { name: 'Settle freight' }));
+    expect(await detail.findByText('Settled')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(`${root}/1/settle`, {
+      request_id: expect.any(String), rate_card_id: 7, include_redelivery: true,
+      final_receivable_vnd: 125000, final_payable_vnd: 82000,
+    });
   });
 
   it('reuses the request ID after an ambiguous delivery and reloads the remaining count on 409', async () => {

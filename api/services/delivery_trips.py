@@ -5,6 +5,7 @@ import json
 from sqlalchemy import text
 
 from services.audit_service import write_audit_log
+from services.delivery_rates import rate_quotes
 from services.discounts import FREIGHT_DISCOUNT_SETTING, discount_vnd
 
 
@@ -30,7 +31,7 @@ class TripError(Exception):
 def _lock_orders(db, warehouse_id, ids):
     # Lock in a consistent order across competing multi-stop trips.
     rows = db.execute(text(f"""
-        SELECT so.so_id, so.so_number, {DESTINATION}
+        SELECT so.so_id, so.so_number, NULLIF(btrim(so.customer_id), '') AS freight_customer_code, {DESTINATION}
         FROM sales_orders so
         WHERE so.warehouse_id=:wid AND so.so_id = ANY(:ids) AND {ELIGIBLE}
         ORDER BY so.so_id FOR UPDATE OF so
@@ -58,8 +59,8 @@ def _create(db, data, username):
         RETURNING trip_id, trip_number, warehouse_id, status
     """), {**data, "username": username}).mappings().one()
     db.execute(text("""
-        INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages)
-        VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages)
+        INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages, freight_customer_code)
+        VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages, :freight_customer_code)
     """), [{**orders[s["so_id"]], **s, "trip_id": trip["trip_id"]} for s in data["stops"]])
     return trip, {"so_ids": ids}
 
@@ -107,6 +108,29 @@ def freight_discount_policy(db):
 def _settle(db, trip, data, username):
     if trip["status"] != "delivered":
         raise TripError("trip_not_delivered")
+    snapshot = None
+    rate_card_id = data.get("rate_card_id")
+    if rate_card_id is not None:
+        quote = next((row for row in rate_quotes(db, trip["trip_id"]) if row["rate_card_id"] == rate_card_id), None)
+        if not quote:
+            raise TripError("rate_card_changed")
+        surcharge = data.get("include_redelivery", False)
+        if surcharge and not quote["can_add_redelivery"]:
+            raise TripError("redelivery_surcharge_unavailable", 400)
+        if data["declared_receivable_vnd"] is not None:
+            raise TripError("automatic_declaration_required", 400)
+        receivable = quote["base_receivable_vnd"] + surcharge * quote["redelivery_receivable_vnd"]
+        payable = quote["base_payable_vnd"] + surcharge * quote["redelivery_payable_vnd"]
+        if (data["final_receivable_vnd"], data["final_payable_vnd"]) != (receivable, payable):
+            if not data["settlement_reason"]:
+                raise TripError("settlement_reason_required", 400)
+        elif not data["settlement_reason"]:
+            data["settlement_reason"] = "Customer rate card with approved redelivery" if surcharge else "Customer rate card"
+        if trip["declared_receivable_vnd"] is None:
+            data["declared_receivable_vnd"] = quote["base_receivable_vnd"]
+            data["declared_payable_vnd"] = quote["base_payable_vnd"]
+        snapshot = {**quote, "redelivery_applied": surcharge, "quoted_receivable_vnd": receivable,
+                    "quoted_payable_vnd": payable}
     if trip["declared_receivable_vnd"] is None:
         if data["declared_receivable_vnd"] is None:
             raise TripError("declaration_required", 400)
@@ -130,9 +154,12 @@ def _settle(db, trip, data, username):
             declared_receivable_vnd=:declared_receivable_vnd, declared_payable_vnd=:declared_payable_vnd,
             final_receivable_vnd=:final_receivable_vnd, final_payable_vnd=:final_payable_vnd,
             settlement_reason=:settlement_reason, gross_receivable_vnd=:gross,
-            freight_discount_bps=:rate, freight_discount_vnd=:discount WHERE trip_id=:trip
+            freight_discount_bps=:rate, freight_discount_vnd=:discount, freight_rate_snapshot=CAST(:snapshot AS JSONB)
+        WHERE trip_id=:trip
     """), {**data, "final_receivable_vnd": gross - discount, "gross": gross,
-           "rate": rate, "discount": discount, "username": username, "trip": trip["trip_id"]})
+           "rate": rate, "discount": discount, "username": username, "trip": trip["trip_id"],
+           "snapshot": json.dumps(snapshot) if snapshot is not None else None})
+    return {"rate_card_id": rate_card_id} if rate_card_id is not None else {}
 
 
 def apply_action(db, user, action, data, trip_id=None, stop_id=None):
@@ -175,7 +202,7 @@ def apply_action(db, user, action, data, trip_id=None, stop_id=None):
         elif action == "deliver":
             details = _deliver(db, trip, stop_id, data, username)
         elif action == "settle":
-            _settle(db, trip, data, username)
+            details = _settle(db, trip, data, username)
         else:
             raise ValueError("Invalid action")
 

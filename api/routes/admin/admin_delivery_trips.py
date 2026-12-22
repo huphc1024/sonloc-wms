@@ -13,7 +13,8 @@ from constants import ROLE_ADMIN
 from middleware.auth_middleware import check_warehouse_access, require_auth, warehouse_scope_clause
 from middleware.db import with_db
 from routes.admin import admin_bp
-from schemas.delivery_trips import CreateTrip, Delivery, Input, Settlement
+from schemas.delivery_trips import CreateTrip, Delivery, Input, RateCard, Settlement
+from services.delivery_rates import rate_quotes
 from services.delivery_trips import apply_action, freight_discount_policy, DESTINATION, ELIGIBLE, TripError
 
 
@@ -132,7 +133,45 @@ def trip_orders():
 
 
 def _serialize(row):
-    return {key: val.isoformat() if isinstance(val, datetime) else val for key, val in row.items()}
+    return {key: val.isoformat() if isinstance(val, date) else val for key, val in row.items()}
+
+
+@admin_bp.get(PREFIX + "/rate-cards")
+@_business(billing=True)
+def list_delivery_rate_cards():
+    warehouse = request.args.get("warehouse_id", type=int)
+    if not warehouse or not 0 < warehouse <= 2**31 - 1:
+        raise TripError("warehouse_required", 400)
+    _scope(warehouse)
+    rows = g.db.execute(text("""
+        SELECT * FROM delivery_rate_cards WHERE warehouse_id=:warehouse
+        ORDER BY effective_from DESC, rate_card_id DESC
+    """), {"warehouse": warehouse}).mappings()
+    return jsonify(rate_cards=[_serialize(row) for row in rows])
+
+
+@admin_bp.post(PREFIX + "/rate-cards")
+@_business(billing=True)
+def publish_delivery_rate_card():
+    data = _body(RateCard)
+    _scope(data["warehouse_id"])
+    if not g.db.execute(text("""
+        SELECT 1 FROM warehouses WHERE warehouse_id=:warehouse_id AND is_active FOR SHARE
+    """), data).scalar():
+        raise TripError("inactive_warehouse")
+    card_id = g.db.execute(text("""
+        INSERT INTO delivery_rate_cards (
+            rate_card_code, warehouse_id, customer_code, carrier_name, route_code, effective_from, effective_to,
+            package_receivable_vnd, package_payable_vnd, redelivery_receivable_vnd, redelivery_payable_vnd, created_by
+        ) VALUES (
+            :rate_card_code, :warehouse_id, :customer_code, :carrier_name, upper(:route_code), :effective_from, :effective_to,
+            :package_receivable_vnd, :package_payable_vnd, :redelivery_receivable_vnd, :redelivery_payable_vnd, :username
+        ) ON CONFLICT (warehouse_id, customer_code, lower(carrier_name), route_code, effective_from)
+          DO NOTHING RETURNING rate_card_id
+    """), {**data, "username": g.current_user["username"]}).scalar_one_or_none()
+    if card_id is None:
+        raise TripError("rate_card_version_exists")
+    return jsonify(rate_card_id=card_id), 201
 
 
 @admin_bp.get(PREFIX, strict_slashes=False)
@@ -164,7 +203,8 @@ def list_delivery_trips():
 @_business()
 def delivery_detail(trip_id):
     _trip_scope(trip_id, read=True)
-    prices = ", " + FREIGHT if _can("billing") else ""
+    billing = _can("billing")
+    prices = ", " + FREIGHT + ", t.freight_rate_snapshot" if billing else ""
     args = {"trip": trip_id}
     trip = g.db.execute(text(f"""
         SELECT {PUBLIC}, {TOTALS} {prices} FROM delivery_trips t JOIN warehouses w USING (warehouse_id)
@@ -179,11 +219,13 @@ def delivery_detail(trip_id):
                 FROM delivery_attempts a WHERE a.stop_id=s.stop_id), '[]'::jsonb) AS attempts
         FROM delivery_stops s WHERE s.trip_id=:trip ORDER BY s.stop_id
     """), args).mappings()
+    can_settle = _can_write() and billing and trip["status"] == "delivered"
     return jsonify(trip=_serialize(trip), stops=[dict(row) for row in stops],
-                   **({"discount_policy_bps": freight_discount_policy(g.db)} if _can("billing") else {}),
+                   **({"discount_policy_bps": freight_discount_policy(g.db)} if billing else {}),
+                   **({"rate_quotes": rate_quotes(g.db, trip_id)} if can_settle else {}),
                    can_dispatch=_can_write() and trip["status"] == "draft",
                    can_record_delivery=_can_write() and trip["status"] == "dispatched",
-                   can_settle=_can_write() and _can("billing") and trip["status"] == "delivered")
+                   can_settle=can_settle)
 
 
 @admin_bp.post(PREFIX, strict_slashes=False)
@@ -214,7 +256,11 @@ def record_delivery(trip_id, stop_id):
 @_business(billing=True)
 def settle_delivery_trip(trip_id):
     _trip_scope(trip_id)
-    return jsonify(apply_action(g.db, g.current_user, "settle", _body(Settlement), trip_id))
+    data = _body(Settlement)
+    if data["rate_card_id"] is None:
+        # Preserve request fingerprints produced before rate cards were introduced.
+        del data["rate_card_id"], data["include_redelivery"]
+    return jsonify(apply_action(g.db, g.current_user, "settle", data, trip_id))
 
 
 def _csv_value(value):
@@ -244,7 +290,9 @@ def export_trip_settlements():
     if "to" in args:
         scope += " AND t.settled_at < :to"
     rows = g.db.execute(text(f"""
-        SELECT t.trip_number, w.warehouse_code, t.carrier_name, t.vehicle_plate, {FREIGHT}
+        SELECT t.trip_number, w.warehouse_code, t.carrier_name, t.vehicle_plate, {FREIGHT},
+               t.freight_rate_snapshot->>'rate_card_code' AS rate_card_code,
+               t.freight_rate_snapshot->>'route_code' AS route_code
         FROM delivery_trips t JOIN warehouses w USING (warehouse_id)
         WHERE t.status='settled' {scope} ORDER BY t.settled_at, t.trip_id
     """), args)

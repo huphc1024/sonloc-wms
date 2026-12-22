@@ -58,6 +58,62 @@ def db(app, monkeypatch, _db_transaction):
     return _db_transaction
 
 
+def test_customer_rate_card_settlement_keeps_quote_and_discount(client, auth_headers, db):
+    rates = BASE + "/rate-cards"
+    card = {"warehouse_id": 1, "rate_card_code": "RATE-DEMO-01", "customer_code": "CUST-DEMO",
+            "carrier_name": "Demo Carrier", "route_code": "route-demo", "effective_from": "2026-12-01",
+            "effective_to": "2026-12-18", "package_receivable_vnd": 12000, "package_payable_vnd": 8000,
+            "redelivery_receivable_vnd": 5000, "redelivery_payable_vnd": 2000}
+    ops = operator(db)
+    other_warehouse = operator(db, warehouse=2, pages=("delivery-trips", "billing"))
+    assert client.get(rates + "?warehouse_id=1", headers=ops).status_code == 403
+    assert client.post(rates, headers=other_warehouse, json=card).status_code == 403
+    assert client.post(rates, headers=auth_headers, json={**card, "warehouse_id": 999999}).status_code == 409
+    assert client.post(rates, headers=auth_headers, json={**card, "effective_to": "2026-11-30"}).status_code == 400
+    saved = client.post(rates, headers=auth_headers, json=card)
+    assert saved.status_code == 201, saved.json
+    rate_id = saved.json["rate_card_id"]
+    assert client.post(rates, headers=auth_headers, json=card).status_code == 409
+    assert client.get(rates + "?warehouse_id=1", headers=auth_headers).json["rate_cards"][0]["route_code"] == "ROUTE-DEMO"
+    for extra in ({"effective_from": "2026-12-19", "effective_to": None, "package_receivable_vnd": 13000},
+                  {"customer_code": "OTHER"}, {"warehouse_id": 2}, {"carrier_name": "Other Carrier"}):
+        assert client.post(rates, headers=auth_headers, json={**card, **extra}).status_code == 201
+    sid = order(db)
+    db.execute(text("UPDATE sales_orders SET customer_id='CUST-DEMO' WHERE so_id=:id"), {"id": sid})
+    result = client.post(BASE, headers=ops, json=create(sid, carrier_name="demo carrier"))
+    trip_id = result.json["trip_id"]
+    path = BASE + "/" + str(trip_id)
+    stop_id = client.get(path, headers=ops).json["stops"][0]["stop_id"]
+    assert client.post(path + "/dispatch", headers=ops, json={}).status_code == 200
+    db.execute(text("UPDATE delivery_trips SET dispatched_at='2026-12-17 17:00+00' WHERE trip_id=:id"), {"id": trip_id})
+    deliveries = path + f"/stops/{stop_id}/deliveries"
+    assert client.post(deliveries, headers=ops, json=attempt(8, exception_reason="Two packages to follow")).status_code == 200
+    assert "rate_quotes" not in client.get(path, headers=auth_headers).json
+    assert client.post(deliveries, headers=ops, json=attempt(2)).status_code == 200
+    assert "rate_quotes" not in client.get(path, headers=ops).json
+    quote, = client.get(path, headers=auth_headers).json["rate_quotes"]
+    assert quote["rate_card_id"] == rate_id and quote["dispatch_date"] == "2026-12-18"
+    assert (quote["packages"], quote["base_receivable_vnd"], quote["base_payable_vnd"], quote["can_add_redelivery"]) == (
+        10, 120000, 80000, True)
+    settle = {"request_id": key(), "rate_card_id": rate_id, "include_redelivery": True,
+              "discount_bps": 1000, "final_receivable_vnd": 125000, "final_payable_vnd": 82000}
+    assert client.post(path + "/settle", headers=auth_headers, json={**settle, "rate_card_id": rate_id + 1}).status_code == 409
+    assert client.post(path + "/settle", headers=auth_headers, json={**settle, "final_payable_vnd": 1}).status_code == 400
+    response = client.post(path + "/settle", headers=auth_headers, json=settle)
+    assert response.status_code == 200, response.json
+    replacement = {**card, "effective_from": "2026-12-18", "effective_to": None, "package_receivable_vnd": 15000}
+    assert client.post(rates, headers=auth_headers, json=replacement).status_code == 201
+    assert client.post(path + "/settle", headers=auth_headers, json=settle).json == response.json
+    settled = client.get(path, headers=auth_headers).json["trip"]
+    assert settled["freight_rate_snapshot"]["quoted_receivable_vnd"] == 125000
+    assert settled["freight_rate_snapshot"]["redelivery_applied"]
+    assert (settled["declared_receivable_vnd"], settled["final_receivable_vnd"], settled["final_payable_vnd"]) == (
+        120000, 112500, 82000)
+    assert "freight_rate_snapshot" not in client.get(path, headers=ops).json["trip"]
+    exported, = csv.DictReader(io.StringIO(client.get(EXPORT, headers=auth_headers).data.decode("utf-8-sig")))
+    assert (exported["rate_card_code"], exported["route_code"]) == ("RATE-DEMO-01", "ROUTE-DEMO")
+
+
 def test_feature_off_and_roles(client, auth_headers, db, app, monkeypatch):
     monkeypatch.setitem(app.config, "WMS_DELIVERY_TRIPS_ENABLED", False)
     assert client.get(BASE + "/access", headers=auth_headers).json == {"allowed": False, "can_settle": False}

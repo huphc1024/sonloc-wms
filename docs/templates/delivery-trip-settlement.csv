@@ -1,2 +1,2 @@
-trip_number,warehouse_code,carrier_name,vehicle_plate,declared_receivable_vnd,declared_payable_vnd,final_receivable_vnd,final_payable_vnd,settlement_reason,settled_at,settled_by,gross_receivable_vnd,freight_discount_bps,freight_discount_vnd
-DT-DEMO-01,WH-01,Nha van tai mau,DEMO-01,120000,80000,125000,82000,Phụ phí giao bù theo POD-DEMO-02 và RATE-DEMO-01,2026-12-18T15:00:00+07:00,billing-demo,125000,0,0
+trip_number,warehouse_code,carrier_name,vehicle_plate,declared_receivable_vnd,declared_payable_vnd,final_receivable_vnd,final_payable_vnd,settlement_reason,settled_at,settled_by,gross_receivable_vnd,freight_discount_bps,freight_discount_vnd,rate_card_code,route_code
+DT-DEMO-01,WH-01,Nha van tai mau,DEMO-01,120000,80000,112500,82000,Phụ phí giao bù theo POD-DEMO-02 và RATE-DEMO-01,2026-12-18T15:00:00+07:00,billing-demo,125000,1000,12500,RATE-DEMO-01,ROUTE-DEMO

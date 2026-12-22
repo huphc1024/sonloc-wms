@@ -134,12 +134,20 @@ function Stop({ trip, stop, canRecord, save, disabled, setError }) {
   );
 }
 
-function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0 }) {
+function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0, quotes }) {
   const { t, locale } = useLocale();
   const [values, setValues] = useState({});
+  const choice = values.rate_card_id ?? '';
+  const quote = quotes?.find((row) => String(row.rate_card_id) === choice);
+  const surcharge = Boolean(quote?.can_add_redelivery && values.include_redelivery);
+  const quotedReceivable = quote && quote.base_receivable_vnd + (surcharge ? quote.redelivery_receivable_vnd : 0);
+  const quotedPayable = quote && quote.base_payable_vnd + (surcharge ? quote.redelivery_payable_vnd : 0);
+  const amounts = quote ? {
+    final_receivable_vnd: String(quotedReceivable), final_payable_vnd: String(quotedPayable), ...values,
+  } : values;
   const override = values.discount ?? '';
   const rate = override === '' ? policyRate : percentageToBps(override);
-  const gross = values.final_receivable_vnd;
+  const gross = amounts.final_receivable_vnd;
   const declared = trip.declared_receivable_vnd != null && trip.declared_payable_vnd != null;
   const money = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', { style: 'currency', currency: 'VND' });
 
@@ -147,27 +155,41 @@ function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0 })
     setValues((previous) => ({ ...previous, [key]: value }));
   }
 
+  function changeQuote(rateCard, includeRedelivery) {
+    setValues((previous) => {
+      const next = { ...previous, rate_card_id: rateCard, include_redelivery: includeRedelivery };
+      delete next.final_receivable_vnd;
+      delete next.final_payable_vnd;
+      return next;
+    });
+  }
+
   function submit(event) {
     event.preventDefault();
     const fields = ['final_receivable_vnd', 'final_payable_vnd'];
-    if (!declared) fields.push('declared_receivable_vnd', 'declared_payable_vnd');
-    if (fields.some((field) => !integer(values[field] ?? ''))) {
+    if (!declared && !quote) fields.push('declared_receivable_vnd', 'declared_payable_vnd');
+    if (fields.some((field) => !integer(amounts[field] ?? ''))) {
       setError('deliveryTrips.faresInvalid');
       return;
     }
-    const payload = Object.fromEntries(fields.map((field) => [field, Number(values[field])]));
+    const payload = Object.fromEntries(fields.map((field) => [field, Number(amounts[field])]));
     if (rate == null) {
       setError('renewalPayment.discountInvalid');
       return;
     }
     if (override !== '' || policyRate > 0) payload.discount_bps = rate;
     const reason = values.settlement_reason?.trim();
-    const { declared_receivable_vnd: receivable, declared_payable_vnd: payable } = declared ? trip : payload;
+    if (quote) {
+      payload.rate_card_id = quote.rate_card_id;
+      payload.include_redelivery = surcharge;
+    }
+    const { declared_receivable_vnd: receivable, declared_payable_vnd: payable } = quote
+      ? { declared_receivable_vnd: quotedReceivable, declared_payable_vnd: quotedPayable } : declared ? trip : payload;
     if (!reason && (payload.final_receivable_vnd !== receivable || payload.final_payable_vnd !== payable)) {
       setError('deliveryTrips.fareReasonRequired');
       return;
     }
-    save('/settle', { ...payload, ...(reason && { settlement_reason: reason }) });
+    save('/settle', { ...payload, ...(reason && { settlement_reason: reason }) }, quote ? () => setValues({}) : undefined);
   }
 
   return (
@@ -182,6 +204,16 @@ function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0 })
           ))}
         {trip.status === 'settled' && (
           <>
+            {trip.freight_rate_snapshot && <>
+              <dt>{t('deliveryTrips.rateCards')}</dt>
+              <dd>{trip.freight_rate_snapshot.rate_card_code} · {trip.freight_rate_snapshot.route_code}</dd>
+              <dt>{t('deliveryTrips.rateQuote')}</dt>
+              <dd>{money.format(trip.freight_rate_snapshot.quoted_receivable_vnd)} / {money.format(trip.freight_rate_snapshot.quoted_payable_vnd)}</dd>
+              {trip.freight_rate_snapshot.redelivery_applied && <>
+                <dt>{t('deliveryTrips.redelivery')}</dt>
+                <dd>{money.format(trip.freight_rate_snapshot.redelivery_receivable_vnd)} / {money.format(trip.freight_rate_snapshot.redelivery_payable_vnd)}</dd>
+              </>}
+            </>}
             {trip.gross_receivable_vnd != null && <>
               <dt>{t('renewalPayment.beforeDiscount')}</dt><dd>{money.format(trip.gross_receivable_vnd)}</dd>
               <dt>{t('renewalPayment.discount', { rate: trip.freight_discount_bps / 100 })}</dt>
@@ -196,8 +228,29 @@ function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0 })
       {allowed && trip.status === 'delivered' && (
         <form aria-label={t('deliveryTrips.settlement')} noValidate onSubmit={submit}>
           <fieldset disabled={disabled} style={{ border: 0 }}>
-            {!declared && <FareFields declared values={values} onChange={change} />}
-            <FareFields values={values} onChange={change} />
+            {quotes?.length > 0 && (
+              <label className="form-group">{t('deliveryTrips.rateCards')}
+                <select className="form-select" value={quote ? choice : ''} onChange={(event) => changeQuote(event.target.value, false)}>
+                  <option value="">{t('deliveryTrips.manualRate')}</option>
+                  {quotes.map((row) => <option key={row.rate_card_id} value={row.rate_card_id}>
+                    {row.rate_card_code} · {row.route_code}
+                  </option>)}
+                </select>
+              </label>
+            )}
+            {quotes?.length === 0 && <p>{t('deliveryTrips.noMatchingRate')}</p>}
+            {quote && <>
+              <p>{t('deliveryTrips.rateFormula', { packages: quote.packages, date: quote.dispatch_date,
+                receivable: money.format(quote.package_receivable_vnd), payable: money.format(quote.package_payable_vnd) })}</p>
+              {quote.can_add_redelivery && <label>
+                <input type="checkbox" checked={surcharge} onChange={(event) => changeQuote(choice, event.target.checked)} />
+                {' '}{t('deliveryTrips.approveRedelivery', {
+                  receivable: money.format(quote.redelivery_receivable_vnd), payable: money.format(quote.redelivery_payable_vnd),
+                })}
+              </label>}
+            </>}
+            {!declared && !quote && <FareFields declared values={amounts} onChange={change} />}
+            <FareFields values={amounts} onChange={change} />
             <p>{t('deliveryTrips.discountHint')}</p>
             <label className="form-group">{t('renewalPayment.overrideDiscount')}
               <input className="form-input" type="number" min={0} max={100} step="0.01"
@@ -297,7 +350,7 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
           ))}
           {canSettle && (
             <Settlement trip={trip} disabled={disabled} save={save} setError={setError} allowed={detail.can_settle}
-              policyRate={detail.discount_policy_bps} />
+              policyRate={detail.discount_policy_bps} quotes={detail.rate_quotes} />
           )}
         </>
       )}

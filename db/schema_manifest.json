@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "aedb664d3ffe510856ea45462f83c48dc1a1463c5de4f6ae7d7c7cb676fece65"
+    "sha256": "216e5acec84b12340907819ff2e1e1753d1a3304ecaff02eb828a55067c57e87"
   },
   "migrations": [
     {
@@ -483,6 +483,11 @@
       "id": 103,
       "filename": "103_freight_discounts.sql",
       "sha256": "1808a66c07d289099b1f6c8ae70bad1a01fe4174e2492c1f50558588f6729fa5"
+    },
+    {
+      "id": 104,
+      "filename": "104_delivery_rate_cards.sql",
+      "sha256": "95eed633db08e12d9610c205f5c3a787a2c457999e9878445ab2c4cccf581d7e"
     }
   ]
 }

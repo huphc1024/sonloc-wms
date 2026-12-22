@@ -5,6 +5,7 @@ import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 import CreateTrip from './deliveryTrips/CreateTrip.jsx';
+import RateCards from './deliveryTrips/RateCards.jsx';
 import TripDetail, { TRIP_STATUSES, TripStatus } from './deliveryTrips/TripDetail.jsx';
 import { tripUrl, useTripRead } from './deliveryTrips/requests.js';
 
@@ -58,6 +59,7 @@ function TripList({ canSettle, canCreate }) {
   const [filters, setFilters] = useState({ page: 1, q: '', status: '' });
   const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [showRates, setShowRates] = useState(false);
   const [tripId, setTripId] = useState(null);
   const requestIds = useRef(new Map());
   const result = useTripRead(tripUrl('', filters), revision);
@@ -79,6 +81,7 @@ function TripList({ canSettle, canCreate }) {
     <>
       <PageHeader title={t('nav.deliveryTrips')}>
         {canCreate && <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>{t('deliveryTrips.create')}</button>}
+        {canSettle && <button type="button" className="btn" onClick={() => setShowRates(true)}>{t('deliveryTrips.rateCards')}</button>}
       </PageHeader>
       <form className="filter-bar" onSubmit={(event) => {
         event.preventDefault();
@@ -106,6 +109,7 @@ function TripList({ canSettle, canCreate }) {
           onPageChange={(next) => setFilters({ ...filters, page: next })} />
       )}
       {canSettle && <CsvExport />}
+      {showRates && <RateCards onClose={() => setShowRates(false)} requestIds={requestIds} canPublish={canCreate} />}
       {creating && (
         <CreateTrip canSettle={canSettle} onClose={() => setCreating(false)} refreshList={refreshList} requestIds={requestIds}
           onCreated={(data) => {
