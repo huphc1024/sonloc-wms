@@ -1,11 +1,15 @@
 import sqlite3
 from contextlib import closing
 from datetime import date
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from threading import Thread
 
 import pytest
-from flask import Flask
+from flask import Flask, request
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
+from werkzeug.serving import make_server
 
 import models.database
 from routes.admin import admin_bp
@@ -359,3 +363,64 @@ def test_rejects_boolean_tenant_environment_revision_without_writing_data_or_his
     assert response.status_code == 400
     assert response.json["error"] == "validation_error"
     assert client.get(listing, headers=operator).json == before
+
+
+def test_operator_observes_runtime_and_verified_backups_per_tenant(console, monkeypatch):
+    client, operator, customer_admin = console
+    path = client.application.config["WMS_SAAS_DATABASE"]
+    spec = spec_from_file_location("onboard_wms_tenant", Path(__file__).resolve().parents[2] / "scripts/onboard-wms-tenant.py")
+    script = module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setenv("WMS_PILOT_VERIFY_TOKEN", "synthetic-session")
+    for tenant in ("demo", "other"):
+        payload = {"tenant": tenant, "company_name": tenant, "plan_code": "warehouse", "renewal_date": "2027-01-10"}
+        assert client.post(ENDPOINT + "/onboarding", json=payload, headers=operator).status_code == 200
+
+    def rows():
+        assert client.get(ENDPOINT, headers=customer_admin).status_code == 403
+        return {row["tenant"]: row for row in client.get(ENDPOINT, headers=operator).json["environments"]}
+
+    assert rows()["demo"]["checked_at"] is None
+    runtime = Flask("synthetic-runtime")
+    plan = {"tenant": "demo", "managed": True, "code": "warehouse", "active_warehouse_limit": 1}
+
+    @runtime.get("/api/admin/system-info")
+    def system_info():
+        assert request.headers["Authorization"] == "Bearer synthetic-session"
+        return {"version": "1.2.3", "service_plan": plan}
+
+    server = make_server("127.0.0.1", 0, runtime, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            with pytest.raises(ValueError, match="Verify the onboarding"):
+                script.check_runtime(db, "demo")
+            with db:
+                db.execute("UPDATE tenant_onboarding SET api_port=?, status='ready' WHERE tenant='demo'", (server.server_port,))
+            assert script.check_runtime(db, "demo") == "reachable"
+            assert script.record_backup(db, "demo", "2025-08-02T09:00:00+07:00", "BACKUP-1") == "backup recorded"
+            assert script.record_backup(db, "demo", "2025-08-02T02:00:00Z", "BACKUP-1") == "backup recorded"
+            with pytest.raises(ValueError, match="as recent or newer"):
+                script.record_backup(db, "demo", "2025-08-01T02:00:00Z", "OLDER")
+            with pytest.raises(ValueError, match="timezone"):
+                script.record_backup(db, "demo", "2025-08-02T02:00:00", "BACKUP-2")
+            demo = rows()["demo"]
+            assert (demo["runtime_version"], demo["backup_reference"], demo["plan_in_sync"]) == ("1.2.3", "BACKUP-1", True)
+            assert demo["backup_verified_at"] == "2025-08-02T02:00:00.000000+00:00"
+            assert rows()["other"]["backup_reference"] is None
+            with db:
+                db.execute("UPDATE subscriptions SET active_warehouse_limit=2 WHERE tenant='demo'")
+            assert rows()["demo"]["plan_in_sync"] is False
+            plan["tenant"] = "other"
+            assert script.check_runtime(db, "demo") == "unverified"
+            assert rows()["demo"]["runtime_version"] is None
+            assert rows()["demo"]["plan_in_sync"] is None
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
+        assert script.check_runtime(db, "demo") == "unavailable"
+        assert rows()["demo"]["backup_reference"] == "BACKUP-1"

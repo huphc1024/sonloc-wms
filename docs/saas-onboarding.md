@@ -24,6 +24,19 @@ Ops bàn giao mật khẩu tạm từ tệp `admin-initial.txt` qua kênh an to�
 
 Sau khi nhận tài khoản, Admin dùng [luồng tự thiết lập kho đầu tiên](saas-warehouse-setup.md) trong Tổng quan dịch vụ.
 
+## Theo dõi sau bàn giao
+
+Operator chọn mã doanh nghiệp trong **Môi trường doanh nghiệp** để xem lần kiểm tra API, phiên bản đang chạy, gói và hạn mức kho thực tế bên cạnh cấu hình hiện hành trong sổ thuê bao. Kết quả là ảnh chụp tại thời điểm kiểm tra. Chạy kiểm tra lại sau khi khởi động, nâng cấp hoặc đổi gói. Nút làm mới trên console đọc kết quả mới nhất từ sổ.
+
+Ops chạy trên host đã cấp tenant. Lệnh kiểm tra dùng cổng loopback đã ghi trong yêu cầu cấp và phiên Admin của tenant, xác minh đúng danh tính tenant trước khi lưu phiên bản hoặc gói. Mất kết nối và lỗi xác minh được hiển thị riêng. Token chỉ dùng trong yêu cầu HTTP và không ghi vào sổ.
+
+```powershell
+python scripts/onboard-wms-tenant.py $tenantCode --registry $registry --root $provisionRoot check-runtime
+python scripts/onboard-wms-tenant.py $tenantCode --registry $registry --root $provisionRoot record-backup --verified-at $recoveryPoint --reference $backupTicket
+```
+
+Chỉ ghi mốc sao lưu sau khi hoàn thành kiểm tra gói theo [quy trình sao lưu](tp-flow-pilot-backup-restore.md). Truyền mốc dữ liệu của bản sao đã xác minh dưới dạng ISO 8601 có múi giờ, cùng mã phiếu hoặc manifest nội bộ. Console hiển thị mốc và mã tham chiếu, chưa đánh giá theo RPO hoặc lên lịch sao lưu. Ghi lại cùng mốc và mã là an toàn khi thử lại. Mốc cũ hơn không ghi đè bản đã ghi.
+
 ## Tiêu chí nghiệm thu
 
 - Tài khoản operator mới đặt được yêu cầu. Retry tạo đúng một môi trường và một thuê bao.

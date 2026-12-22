@@ -26,6 +26,12 @@ const LABELS = {
     loadError: 'Không tải được danh mục môi trường.', saveError: 'Không lưu được hồ sơ. Kiểm tra địa chỉ và phiên bản.',
     conflict: 'Hồ sơ đã thay đổi. Đóng biểu mẫu và mở lại từ danh sách đã làm mới.',
     tracking: 'Cập nhật hồ sơ chỉ ghi nhận thông tin vận hành.',
+    operations: 'Vận hành', reachable: 'API phản hồi', unavailable: 'API không phản hồi',
+    unverified: 'Chưa xác minh được API', unchecked: 'Chưa kiểm tra',
+    checked_at: 'Lần kiểm tra API', runtime_version: 'Phiên bản API đang chạy', runtime_plan: 'Gói đang chạy',
+    active_warehouse_limit: 'Hạn mức kho', expected_plan: 'Gói trong sổ thuê bao',
+    plan_in_sync: 'Đồng bộ gói và hạn mức', synced: 'Khớp', mismatch: 'Lệch',
+    backup_verified_at: 'Mốc sao lưu đã xác minh', backup_reference: 'Mã hồ sơ sao lưu',
   },
   en: {
     tenant: 'Company code', company_name: 'Company name', environment: 'Environment',
@@ -39,6 +45,12 @@ const LABELS = {
     loadError: 'Could not load environments.', saveError: 'Could not save the record. Check the URLs and versions.',
     conflict: 'The record has changed. Close the form and reopen it from the refreshed list.',
     tracking: 'Saving a record updates the operating inventory.',
+    operations: 'Operations', reachable: 'API responded', unavailable: 'API did not respond',
+    unverified: 'API could not be verified', unchecked: 'Not checked yet',
+    checked_at: 'API checked at', runtime_version: 'Running API version', runtime_plan: 'Running plan',
+    active_warehouse_limit: 'Warehouse limit', expected_plan: 'Plan in subscription registry',
+    plan_in_sync: 'Plan and limit sync', synced: 'In sync', mismatch: 'Mismatch',
+    backup_verified_at: 'Verified backup time', backup_reference: 'Backup record ID',
   },
 };
 
@@ -154,12 +166,21 @@ export default function TenantEnvironments() {
     return ['status', 'environment', 'payment_status'].includes(field) ? labels[value] : value;
   }
 
+  const operatingTenant = data?.environments.find((row) => row.tenant === selected);
+  const planName = (code) => data?.plans?.find((plan) => plan.code === code)?.name ?? code;
+  const localTime = (stamp) => stamp ? new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(stamp)) : '—';
+  const planSummary = (code, limit) => [planName(code), limit == null ? null : `${labels.active_warehouse_limit} ${limit}`]
+    .filter(Boolean).join(' · ');
+
   const columns = [
     { key: 'tenant', label: labels.tenant, render: (row) => <button type="button" className="btn btn-sm" disabled={saving} onClick={() => edit(row)}>{row.tenant}</button> },
     { key: 'company_name', label: labels.company_name },
     { key: 'environment', label: labels.environment, render: (row) => display('environment', row.environment) },
     { key: 'status', label: labels.status, render: (row) => display('status', row.status) },
     { key: 'onboarding_status', label: provisionLabels.progress, render: (row) => provisionLabels[row.onboarding_status] || '—' },
+    { key: 'probe_status', label: labels.operations, render: (row) => labels[row.probe_status] || labels.unchecked },
     ...VERSION_FIELDS.map((field) => ({ key: field, label: labels[field], render: (row) => display(field, row[field]) })),
     { key: 'renewal_date', label: labels.renewal_date, render: (row) => display('renewal_date', row.renewal_date) },
     { key: 'payment_status', label: labels.payment_status, render: (row) => display('payment_status', row.payment_status) },
@@ -236,6 +257,24 @@ export default function TenantEnvironments() {
             <button type="button" className="btn" onClick={() => { setForm(null); setMessage(''); }}>{t('common.cancel')}</button>
           </fieldset>
         </form>
+      )}
+      {operatingTenant && data?.selected === selected && (
+        <section className="card">
+          <h2>{labels.operations} · {selected}</h2>
+          <dl>
+            {[
+              ['checked_at', operatingTenant.checked_at
+                ? `${labels[operatingTenant.probe_status]} · ${localTime(operatingTenant.checked_at)}` : labels.unchecked],
+              ['runtime_version', operatingTenant.runtime_version],
+              ['runtime_plan', planSummary(operatingTenant.runtime_plan, operatingTenant.runtime_warehouse_limit)],
+              ['expected_plan', planSummary(operatingTenant.plan_code, operatingTenant.active_warehouse_limit)],
+              ['plan_in_sync', operatingTenant.plan_in_sync == null ? null
+                : labels[operatingTenant.plan_in_sync ? 'synced' : 'mismatch']],
+              ['backup_verified_at', localTime(operatingTenant.backup_verified_at)],
+              ['backup_reference', operatingTenant.backup_reference],
+            ].map(([field, value]) => <div key={field}><dt>{labels[field]}</dt><dd>{value || '—'}</dd></div>)}
+          </dl>
+        </section>
       )}
       {selected && data?.selected === selected && (
         <section className="card">

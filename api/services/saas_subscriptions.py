@@ -114,6 +114,16 @@ def initialize_subscription_database(path):
                 current TEXT NOT NULL,
                 note TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS tenant_operations (
+                tenant TEXT PRIMARY KEY REFERENCES tenant_environments(tenant),
+                checked_at TEXT,
+                probe_status TEXT,
+                runtime_version TEXT,
+                runtime_plan TEXT,
+                runtime_warehouse_limit INTEGER,
+                backup_verified_at TEXT,
+                backup_reference TEXT
+            );
             CREATE INDEX IF NOT EXISTS tenant_environment_history_tenant
                 ON tenant_environment_history(tenant, id DESC);
             CREATE TABLE IF NOT EXISTS tenant_onboarding (
@@ -239,12 +249,25 @@ def list_tenant_environments(tenant):
     with closing(connect()) as db:
         db.execute("BEGIN")
         environments = [dict(row) for row in db.execute("""
-            SELECT env.*, sub.renewal_date, sub.payment_status, onboarding.status AS onboarding_status
+            SELECT env.*, sub.renewal_date, sub.payment_status, onboarding.status AS onboarding_status,
+                   sub.plan_code, sub.active_warehouse_limit,
+                   ops.checked_at, ops.probe_status, ops.runtime_version, ops.runtime_plan,
+                   ops.runtime_warehouse_limit, ops.backup_verified_at, ops.backup_reference
             FROM tenant_environments env
             LEFT JOIN subscriptions sub ON sub.tenant = env.tenant
             LEFT JOIN tenant_onboarding onboarding ON onboarding.tenant = env.tenant
+            LEFT JOIN tenant_operations ops ON ops.tenant = env.tenant
             ORDER BY env.tenant
         """)]
+        for environment in environments:
+            plan = SERVICE_PLANS.get(environment["plan_code"])
+            limit = effective_warehouse_limit(environment) if plan else None
+            environment["active_warehouse_limit"] = limit
+            environment["plan_in_sync"] = (
+                (environment["runtime_plan"], environment["runtime_warehouse_limit"])
+                == (environment["plan_code"], limit)
+                if environment["probe_status"] == "reachable" and plan else None
+            )
         history = [
             {**row, "previous": json.loads(row["previous"]) if row["previous"] else None,
              "current": json.loads(row["current"])}
