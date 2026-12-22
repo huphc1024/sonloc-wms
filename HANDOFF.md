@@ -116,6 +116,8 @@ Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và 
 
 **Đối soát ghi kết quả bằng quyền thường.** Job giám sát chạy trực tiếp trong phiên đăng nhập qua HTTP loopback đã ghi `reachable`, hạn mức kho 1 và thời điểm kiểm tra vào SQLite thử lúc 14:45:53 giờ Việt Nam. Lượt Task Scheduler Interactive qua PowerShell để lấy log đã kích hoạt nhưng còn Running (`267009`) lúc hết 75 giây theo dõi. SQLite thử của lượt chạy lịch chưa có bản ghi. Tác vụ thử đã dừng và gỡ. [Kết quả chạy trực tiếp](outputs/tmp/interactive-monitor-verified-fc77f8ea34/direct-evidence.json) · [Kết quả chạy lịch](outputs/tmp/interactive-monitor-verified-fc77f8ea34/evidence.json)
 
+**Nghiệm thu lịch giám sát khi đăng nhập.** `e3bbaff` cấu hình thư mục làm việc của Python trong Task Scheduler. Trên `phuoclh-lap1`, registrar chạy ở chế độ Interactive/Limited, chu kỳ 15 phút. Windows tự kích hoạt lúc 14:53:29 giờ Việt Nam và trả mã 0. Job gọi HTTP loopback của tenant giả `interactive_demo`, rồi ghi `reachable`, hạn mức 1 kho và mốc 14:53:30 vào SQLite. Tác vụ thử đã gỡ. Lượt nghiệm thu này áp dụng khi tài khoản đã đăng nhập. [Bằng chứng](outputs/tmp/interactive-monitor-verified-fc77f8ea34/registrar-acceptance.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
