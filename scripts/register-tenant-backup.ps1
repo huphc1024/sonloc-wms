@@ -16,15 +16,15 @@ $backupPath = Join-Path (Resolve-Path -LiteralPath $Destination).Path "."
 $pgPath = Join-Path (Resolve-Path -LiteralPath $PgBin).Path "."
 $runner = Join-Path $PSScriptRoot "backup-wms-tenant.py"
 $pythonPath = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
-$arguments = '"{0}" {1} --registry "{2}" --config "{3}" --destination "{4}" --pg-bin "{5}"' -f `
+$arguments = '-B -u "{0}" {1} --registry "{2}" --config "{3}" --destination "{4}" --pg-bin "{5}"' -f `
     $runner, $Tenant, $registryPath, $configPath, $backupPath, $pgPath
-$action = New-ScheduledTaskAction -Execute $pythonPath -Argument $arguments
+$action = New-ScheduledTaskAction -Execute $pythonPath -Argument $arguments -WorkingDirectory $PSScriptRoot
 $trigger = @(
     (New-ScheduledTaskTrigger -Daily -At $At),
     (New-ScheduledTaskTrigger -Daily -At $At.AddHours(12))
 )
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $logonType = if ($Interactive) { "Interactive" } else { "S4U" }
-$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType $logonType
+$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType $logonType -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName "TP Flow - Backup - $Tenant" -Action $action -Trigger $trigger -Principal $principal -Settings $settings
