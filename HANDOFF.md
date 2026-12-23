@@ -1,5 +1,11 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## Tính phí thuê bao theo doanh nghiệp · 23/12/2026
+
+- Source đã commit cục bộ tại `e45700f` trên `tp-flow-main/main`. Operator chọn phí cố định hoặc tỷ lệ trên doanh thu thuần tại **Thuê bao → Thanh toán gia hạn**. Khi lấy số từ tenant, chọn tháng đã kết thúc theo giờ Việt Nam. API đối chiếu lại số trước khi tạo link và lưu kỳ, doanh thu, tỷ lệ, chiết khấu cùng giao dịch. Kỳ có chứng từ thiếu giá trị hàng hóa VND cần đối soát thủ công.
+- Nghiệm thu Chrome trên `alpha_demo` với PostgreSQL và SQLite tổng hợp. Tháng 11/2026 lấy 280.000.000 đ doanh thu thuần sau chiết khấu bán hàng và hoàn tiền. Phí 1% là 2.800.000 đ. Sau chiết khấu gia hạn 10%, link PayOS giả ghi 2.520.000 đ. Đã kiểm quyền đọc doanh thu, đọc lại trước khi tạo link, 27 ca API, 18 ca Admin và build Admin. Các dịch vụ thử đã dừng. [Ảnh nghiệm thu](outputs/TP-Flow-Doanh-thu-Alpha.png)
+- Production chưa bật. Khi phát hành, sao lưu SQLite operator trước khi nâng cấp, cấu hình `WMS_SAAS_TENANT_ROOT` và cấp `WMS_TENANT_BILLING_TOKEN` riêng cho từng tenant hiện có. API operator đọc số tổng từ cổng loopback đã đăng ký của tenant ở trạng thái sẵn sàng. SQLite tự cập nhật khi khởi động API. [Hướng dẫn](../tp-flow-main/docs/saas-renewal-pricing.md)
+
 ## Chấm công QR theo ca và kho · 23/12/2026
 
 - Source đã commit cục bộ tại `5341032` trên `tp-flow-main/main`. Quản lý lập ca, đặt dung sai đi muộn/về sớm, mở QR tự đổi và chỉnh công có lý do. Nhân viên dùng tài khoản hiện có để chấm vào/ra theo quyền kho. Bảng công có lịch sử chỉnh và xuất CSV. [Đặc tả](../tp-flow-main/docs/qr-attendance.md)
