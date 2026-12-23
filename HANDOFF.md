@@ -1,5 +1,11 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## Chấm công QR theo ca và kho · 23/12/2026
+
+- Source đã commit cục bộ tại `5341032` trên `tp-flow-main/main`. Quản lý lập ca, đặt dung sai đi muộn/về sớm, mở QR tự đổi và chỉnh công có lý do. Nhân viên dùng tài khoản hiện có để chấm vào/ra theo quyền kho. Bảng công có lịch sử chỉnh và xuất CSV. [Đặc tả](../tp-flow-main/docs/qr-attendance.md)
+- Tenant giả quản lý `qr105_lab` chạy PostgreSQL 18 từ schema trước migration `105`. Áp migration và chạy lại đều đạt, giữ nguyên kho và người dùng mẫu. Sau khi bật cờ, Chrome desktop và giao diện điện thoại đã kiểm mã QR tự đổi, đăng nhập, vào/ra ca, chỉnh công, lịch sử và CSV. Hai lượt chấm vào hai ca đồng thời của cùng nhân viên trả `200` và `409`, ghi một bản công. Bốn kiểm thử API đạt trên cả DB cài mới và DB nâng cấp. Build và lint mục tiêu Admin đạt. API và DB thử đã dừng.
+- Production chưa bật. Khi phát hành cho tenant được chọn, áp migration `105_qr_attendance.sql` trước, đặt `WMS_ATTENDANCE_ENABLED=1` trong cấu hình API của tenant, rồi cấp quyền `attendance` hoặc `attendance-manage` cùng phạm vi kho. Người dùng chấm công trên URL Admin của chính tenant.
+
 ## Trạng thái hiện tại · 16/12/2026
 
 **Pilot Alpha/Beta đang chờ duyệt mở.** `D:/workspace/phuoc/WMS/tp-flow-main` là worktree tiếp tục phát triển. Các thay đổi SaaS, bán hàng và email đã được commit cục bộ trên `main` sau baseline `37f385c`, theo các commit `fe2bb95`, `4f88dbe` và `9013c19`. Bản sửa build Admin cho Compose ở `95e3555`. Giao diện ở `D:/workspace/phuoc/WMS/sentry-wms` đã được commit tại `3f38c3a` trên nhánh `chore/rebrand-sonloc`. Kết quả kiểm thử tổng hợp nằm trong `outputs/` của worktree này. Phần lịch sử cuối tệp ghi lại các mốc cũ và số liệu theo từng lượt kiểm tra.
