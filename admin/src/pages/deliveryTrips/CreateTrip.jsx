@@ -1,9 +1,12 @@
-import { useId, useState } from 'react';
+import { lazy, Suspense, useId, useState } from 'react';
 import Modal from '../../components/Modal.jsx';
+import { moveRoutePoint } from '../../components/routePlannerOrder.js';
 import { useLocale } from '../../i18n/locale.jsx';
 import LoadGrouping from './LoadGrouping.jsx';
 import { integer, tripUrl, useTripRead, useTripWrite } from './requests.js';
 import './CreateTrip.css';
+
+const RoutePlanner = lazy(() => import('../../components/RoutePlanner.jsx'));
 
 export function FareFields({ declared, values, onChange }) {
   const { t } = useLocale();
@@ -32,10 +35,13 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
   const [grouping, setGrouping] = useState(false);
   const [groupingBusy, setGroupingBusy] = useState(false);
   const [consolidation, setConsolidation] = useState(null);
+  const [showRoute, setShowRoute] = useState(false);
+  const [depot, setDepot] = useState({});
   const { busy, error, setError, write } = useTripWrite(requestIds);
   const warehouses = useTripRead(tripUrl('/warehouses'));
   const orders = useTripRead(values.warehouse_id
     ? tripUrl('/eligible-orders', { warehouse_id: values.warehouse_id, q: search }) : null, revision);
+  const warehouse = warehouses?.data?.warehouses.find((row) => String(row.warehouse_id) === values.warehouse_id);
 
   function change(field, value) {
     setValues((previous) => ({ ...previous, [field]: value }));
@@ -69,6 +75,7 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
       onConflict: () => {
         setStops([]);
         setConsolidation(null);
+        setShowRoute(false);
         setRevision((value) => value + 1);
         refreshList();
       },
@@ -92,6 +99,8 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
                 change('warehouse_id', event.target.value);
                 setStops([]);
                 setConsolidation(null);
+                setShowRoute(false);
+                setDepot({});
                 setSearchDraft('');
                 setSearch('');
               }}>
@@ -159,7 +168,9 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
                   warehouseId={values.warehouse_id} selected={stops.length > 0}
                   onDisabled={setGroupingBusy} onPlanChange={() => setRevision((value) => value + 1)}
                   onApply={(grouped, capacity) => {
-                    setStops(grouped);
+                    setStops(grouped.map((stop) => ({
+                      ...orders?.data?.orders.find((order) => order.so_id === stop.so_id), ...stop,
+                    })));
                     setConsolidation({ ...capacity, versions: Object.fromEntries(grouped.map((order) => [order.so_id, order.version])) });
                     setGrouping(false);
                   }} />
@@ -168,8 +179,25 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
           )}
           {stops.length > 0 && (
             <section className="trip-create-section trip-create-selected">
-              <h3>{t('deliveryTrips.selectedOrders')}</h3>
+              <div className="trip-create-section-heading">
+                <h3>{t('deliveryTrips.selectedOrders')}</h3>
+                <button type="button" className="btn" aria-expanded={showRoute} onClick={() => setShowRoute(!showRoute)}>
+                  {t('routePlanner.delivery')}
+                </button>
+              </div>
               {consolidation && <p className="trip-create-notice" role="status">{t('loadGrouping.applied')}</p>}
+              {showRoute && <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+                <RoutePlanner fixedStart endpoint={tripUrl(`/warehouses/${values.warehouse_id}/route-preview`)}
+                  points={[{ id: 'depot', name: warehouse?.warehouse_name || t('deliveryTrips.source'), ...depot },
+                    ...stops.map((stop) => ({ id: stop.so_id, name: stop.so_number, address: stop.delivery_address,
+                      latitude: stop.latitude, longitude: stop.longitude }))]}
+                  onMove={(index, delta) => setStops((previous) => moveRoutePoint(previous, index - 1, delta))}
+                  onPlace={(id, latitude, longitude) => {
+                    if (id === 'depot') setDepot({ latitude, longitude });
+                    else setStops((previous) => previous.map((stop) => stop.so_id === id
+                      ? { ...stop, latitude, longitude } : stop));
+                  }} />
+              </Suspense>}
               {stops.map((stop) => (
                 <div className="trip-create-stop" key={stop.so_id}>
                   <label>{t('deliveryTrips.packagesFor', { order: stop.so_number })}

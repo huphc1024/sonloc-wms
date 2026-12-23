@@ -3,6 +3,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { api } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
+import RoutePlanner from '../components/RoutePlanner.jsx';
+import { moveRoutePoint, ROUTE_POINT_LIMIT } from '../components/routePlannerOrder.js';
 import { useLocale } from '../i18n/locale.jsx';
 import { newRequestId } from '../utils/requestId.js';
 import './Prospects.css';
@@ -138,6 +140,8 @@ export default function Prospects() {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [locating, setLocating] = useState(false);
+  const [planningRoute, setPlanningRoute] = useState(false);
+  const [routePoints, setRoutePoints] = useState([]);
   const attempt = useRef(null);
   const params = new URLSearchParams({ page, per_page: PER_PAGE, ...(query && { q: query }),
     ...(area && { area }), ...(status && { status }) }).toString();
@@ -174,6 +178,7 @@ export default function Prospects() {
     ? [Number(draft.latitude), Number(draft.longitude)] : null;
 
   function selectRow(row) {
+    setPlanningRoute(false);
     attempt.current = null;
     setFeedback(null);
     setPicking(false);
@@ -183,6 +188,7 @@ export default function Prospects() {
   }
 
   function add() {
+    setPlanningRoute(false);
     attempt.current = null;
     setFeedback(null);
     setEditor({ draft: { ...EMPTY, area } });
@@ -238,6 +244,7 @@ export default function Prospects() {
       if (!response?.ok) throw new Error();
       const { prospect } = await response.json();
       selectRow(prospect);
+      setRoutePoints((previous) => previous.map((row) => row.id === prospect.id ? prospect : row));
       setFeedback({ code: 'saved', success: true });
       setRevision((value) => value + 1);
     } catch {
@@ -262,6 +269,9 @@ export default function Prospects() {
   return (
     <div>
       <PageHeader title={t('nav.prospects')}>
+        <button type="button" className="btn" aria-expanded={planningRoute} onClick={() => setPlanningRoute(!planningRoute)}>
+          {t('routePlanner.survey')}
+        </button>
         <button type="button" className="btn btn-primary" disabled={!current || saving || locating} onClick={add}>
           {t('prospects.add')}
         </button>
@@ -286,10 +296,14 @@ export default function Prospects() {
       {failure && <p role="alert">{t('prospects.' + failure)}</p>}
       {!current && !failure && <p role="status">{t('common.loading')}</p>}
       {!failure && <div className="prospects-workspace">
-        <ProspectMap rows={rows} selected={editor?.id} draft={point} pickPoint={picking && !saving}
-          onPick={setPoint} onSelect={(row) => { if (!saving && !locating) selectRow(row); }} />
+        {planningRoute ? <RoutePlanner points={routePoints} endpoint={BASE + '/route-preview'}
+          onMove={(index, delta) => setRoutePoints((previous) => moveRoutePoint(previous, index, delta))}
+          onRemove={(id) => setRoutePoints((previous) => previous.filter((row) => row.id !== id))} /> : (
+          <ProspectMap rows={rows} selected={editor?.id} draft={point} pickPoint={picking && !saving}
+            onPick={setPoint} onSelect={(row) => { if (!saving && !locating) selectRow(row); }} />
+        )}
         <aside className="prospects-panel">
-          {editor && <form className="card prospects-edit" onSubmit={save}>
+          {editor && !planningRoute && <form className="card prospects-edit" onSubmit={save}>
             <h2>{editor.id ? t('prospects.edit') : t('prospects.add')}</h2>
             <fieldset disabled={saving || locating}>
               {input('name', { required: true, maxLength: 120 })}
@@ -332,6 +346,9 @@ export default function Prospects() {
                 <strong>{row.name}</strong><span>{row.area} · {t('prospects.status.' + row.status)}</span>
                 {row.follow_up_on && <span>{t('prospects.follow_up_on')} {row.follow_up_on}</span>}
               </button>
+              {planningRoute && <button type="button" className="btn btn-sm route-prospect-add"
+                disabled={routePoints.length >= ROUTE_POINT_LIMIT || routePoints.some((point) => point.id === row.id)}
+                onClick={() => setRoutePoints((previous) => [...previous, row])}>{t('routePlanner.add')}</button>}
             </li>)}
           </ul>
           {current && pages > 1 && <div className="prospect-actions">

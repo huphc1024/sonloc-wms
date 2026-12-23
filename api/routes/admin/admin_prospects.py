@@ -12,6 +12,7 @@ from sqlalchemy import text
 from middleware.auth_middleware import require_admin_or_page_permission, require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
+from services.route_preview import route_preview_response
 
 
 PREFIX = "/prospects"
@@ -80,6 +81,14 @@ def _positive_arg(key, default, maximum):
     if not 1 <= value <= maximum:
         raise ValueError
     return value
+
+
+@admin_bp.post(PREFIX + "/route-preview")
+@require_auth
+@require_admin_or_page_permission("prospect-survey")
+@_tenant_only
+def prospect_route_preview():
+    return route_preview_response()
 
 
 @admin_bp.get(PREFIX)

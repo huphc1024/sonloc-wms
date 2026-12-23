@@ -16,6 +16,7 @@ from routes.admin import admin_bp
 from schemas.delivery_trips import CreateTrip, Delivery, Input, LoadPlan, LoadSuggestion, RateCard, Settlement
 from services.delivery_consolidation import read_plans, serialize_plan
 from services.delivery_rates import rate_quotes
+from services.route_preview import route_preview_response
 from services.delivery_trips import (
     DESTINATION, ELIGIBLE, TripError, apply_action, freight_discount_policy, save_order_load_plan, suggest_load,
 )
@@ -98,6 +99,13 @@ def _trip_scope(trip_id, *, read=False):
 
 def _body(schema):
     return schema.model_validate(request.get_json(silent=True)).model_dump()
+
+
+@admin_bp.post(PREFIX + "/warehouses/<int:warehouse_id>/route-preview")
+@_business()
+def trip_route_preview(warehouse_id):
+    _scope(warehouse_id)
+    return route_preview_response()
 
 
 def _search():

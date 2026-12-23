@@ -1,0 +1,49 @@
+.route-planner {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(0, 1.5fr);
+  gap: 16px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.route-planner-list h3 { margin: 0 0 10px; font-size: 15px; }
+.route-planner-list ol { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; }
+.route-planner-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.route-planner-order, .route-planner-pin {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #1766b2;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+}
+.route-planner-pin { border: 2px solid white; box-shadow: 0 1px 4px #18384d80; }
+.route-planner-stop { display: grid; overflow-wrap: anywhere; }
+.route-planner-stop span { font-size: 12px; color: var(--text-secondary); }
+.route-planner-controls { grid-column: 2; display: flex; flex-wrap: wrap; gap: 5px; }
+.route-planner-controls .btn { min-width: 30px; min-height: 30px; }
+.route-planner-coordinates { display: grid; gap: 6px; margin-top: 12px; }
+.route-planner-coordinates label { display: grid; gap: 3px; font-size: 13px; }
+.route-planner-coordinates input { width: 100%; }
+.route-planner-map { position: relative; contain: paint; height: clamp(245px, 42vh, 400px); border-radius: 6px; background: #e1edf6; }
+.route-planner-map--pick.leaflet-grab { cursor: crosshair; }
+.route-planner-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.route-planner-view p { margin: 6px 0 0; color: var(--text-secondary); }
+.prospects-panel .route-prospect-add { margin-top: 4px; }
+@media (max-width: 680px) {
+  .route-planner { grid-template-columns: minmax(0, 1fr); }
+  .route-planner-map { height: 260px; }
+}

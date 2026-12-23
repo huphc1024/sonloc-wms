@@ -100,14 +100,59 @@ def test_consolidation_suggests_compatible_load_and_rechecks_at_create(client, d
     request["consolidation"]["versions"][str(first)] = 2
     assert client.post(BASE, headers=headers, json=request).json == {"error": "consolidation_conflict"}
     request["stops"][0]["planned_packages"] = 9
+    request["stops"].reverse()
     created = client.post(BASE, headers=headers, json=request)
     assert created.status_code == 201, created.json
     assert client.post(BASE, headers=headers, json=request).json == created.json
+    detail = client.get(f"{BASE}/{created.json['trip_id']}", headers=headers)
+    assert [stop["so_id"] for stop in detail.json["stops"]] == [second, first]
     audit = db.execute(text("""
         SELECT details->'consolidation' FROM audit_log WHERE action_type='DELIVERY_TRIP_CREATE'
     """)).scalar_one()
     assert audit == request["consolidation"]
     assert save(first, version=2).json == {"error": "order_already_assigned"}
+
+
+def test_route_preview_preserves_requested_order_and_checks_permissions(client, db, monkeypatch):
+    monkeypatch.setenv("WMS_ROUTE_OSRM_URL", "https://roads.example.test")
+    calls = []
+
+    class RoadsResponse:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def iter_content(self, chunk_size):
+            yield b'{"code":"Ok","routes":[{"geometry":{"type":"LineString","coordinates":' \
+                  b'[[106.7,10.7],[106.75,10.71],[106.9,10.9],[106.8,10.8]]},"distance":12000,"duration":1500}]}'
+
+    def request_roads(url, **kwargs):
+        calls.append((url, kwargs))
+        return RoadsResponse()
+
+    monkeypatch.setattr("services.route_preview.requests.get", request_roads)
+    payload = {"points": [[10.7, 106.7], [10.9, 106.9], [10.8, 106.8]]}
+    url = BASE + "/warehouses/1/route-preview"
+    assert client.post(url, headers=operator(db, warehouse=2), json=payload).status_code == 403
+    survey_url = "/api/admin/prospects/route-preview"
+    assert client.post(survey_url, headers=operator(db), json=payload).status_code == 403
+    headers = operator(db, pages=("delivery-trips", "prospect-survey"))
+    assert client.post(url, headers=headers, json={"points": payload["points"][:1]}).status_code == 400
+    assert not calls
+    for route in (url, survey_url):
+        res = client.post(route, headers=headers, json=payload)
+        assert res.status_code == 200, res.json
+        assert res.json == {"line": [[10.7, 106.7], [10.71, 106.75], [10.9, 106.9], [10.8, 106.8]],
+                            "distance_m": 12000, "duration_s": 1500}
+    assert len(calls) == 2
+    assert all(url.endswith("106.700000,10.700000;106.900000,10.900000;106.800000,10.800000")
+               and not kwargs["allow_redirects"] and kwargs["params"]["overview"] == "full" for url, kwargs in calls)
+    monkeypatch.delenv("WMS_ROUTE_OSRM_URL")
+    assert client.post(url, headers=headers, json=payload).json == {"error": "route_not_configured"}
 
 
 def test_load_plan_validates_permission_and_version(client, db, app, monkeypatch):
