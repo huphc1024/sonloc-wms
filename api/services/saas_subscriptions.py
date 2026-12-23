@@ -95,6 +95,17 @@ def initialize_subscription_database(path):
                 tenant TEXT PRIMARY KEY REFERENCES subscriptions(tenant),
                 discount_bps INTEGER NOT NULL CHECK (discount_bps BETWEEN 0 AND 10000)
             );
+            CREATE TABLE IF NOT EXISTS renewal_pricing_policies (
+                tenant TEXT PRIMARY KEY REFERENCES subscriptions(tenant),
+                mode TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                fixed_vnd INTEGER,
+                rate_bps INTEGER,
+                CHECK ((mode = 'fixed' AND fixed_vnd IS NOT NULL
+                        AND fixed_vnd BETWEEN 1 AND 9007199254740991 AND rate_bps IS NULL)
+                    OR (mode = 'revenue' AND rate_bps IS NOT NULL
+                        AND rate_bps BETWEEN 1 AND 10000 AND fixed_vnd IS NULL))
+            );
             CREATE TABLE IF NOT EXISTS tenant_environments (
                 tenant TEXT PRIMARY KEY,
                 company_name TEXT NOT NULL,
@@ -160,6 +171,8 @@ def initialize_subscription_database(path):
             db.execute("ALTER TABLE tenant_operations ADD COLUMN scheduled_probe_status TEXT")
         if "discount_bps" not in payment_columns:
             db.execute("ALTER TABLE renewal_payments ADD COLUMN discount_bps INTEGER CHECK (discount_bps BETWEEN 0 AND 10000)")
+        if "pricing_snapshot" not in payment_columns:
+            db.execute("ALTER TABLE renewal_payments ADD COLUMN pricing_snapshot TEXT")
 
 
 def connect():

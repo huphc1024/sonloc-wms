@@ -5,7 +5,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from flask import current_app, g, jsonify, request
-from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from middleware.auth_middleware import require_auth
 from middleware.db import with_db
@@ -14,6 +14,7 @@ from services import renewal_payments, subscription_plan_changes
 from services.discounts import DiscountRate
 from services.payos_checkout import PayOSError
 from services.saas_plans import MAX_ACTIVE_WAREHOUSE_LIMIT, SERVICE_PLANS
+from services.tenant_sales_bridge import read_sales, SalesUnavailable
 from services.saas_subscriptions import (
     SubscriptionQuotaRequiresPlan,
     SubscriptionPlanChangeRequired,
@@ -148,11 +149,40 @@ def _schedule_subscription_plan_change(tenant, validated):
     return jsonify({"plan_change": change}), 200, {"Cache-Control": "no-store"}
 
 
+class RenewalPricingInput(BaseModel, extra="forbid"):
+    revision: int = Field(strict=True, ge=1, le=2**53 - 1)
+    net_sales_vnd: int | None = Field(default=None, strict=True, ge=0, le=2**53 - 1)
+    sales_reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120,
+                                                       pattern=r"^[^\x00-\x1f\x7f]+$")] | None = None
+    period: str | None = Field(default=None, pattern=r"^20\d{2}-(?:0[1-9]|1[0-2])$")
+
+    @model_validator(mode="after")
+    def reject_null_inputs(self):
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Pricing fields must have values")
+        return self
+
+
 class RenewalRequest(BaseModel, extra="forbid"):
     amount_vnd: int = Field(strict=True, gt=0, le=2**53 - 1)
     next_renewal_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     revision: int = Field(strict=True, ge=0, le=2**53 - 1)
     discount_bps: DiscountRate | None = None
+    pricing: RenewalPricingInput | None = None
+
+
+class RenewalPricingPolicy(BaseModel, extra="forbid"):
+    mode: Literal["fixed", "revenue"]
+    revision: int = Field(strict=True, ge=0, lt=2**53 - 1)
+    fixed_vnd: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
+    rate_bps: int | None = Field(default=None, strict=True, gt=0, le=10000)
+
+    @model_validator(mode="after")
+    def match_mode(self):
+        expected = "fixed_vnd" if self.mode == "fixed" else "rate_bps"
+        if self.model_fields_set != {"mode", "revision", expected} or getattr(self, expected) is None:
+            raise ValueError("Provide exactly the amount or rate for the selected mode")
+        return self
 
 
 class RenewalDiscountPolicy(BaseModel, extra="forbid"):
@@ -181,6 +211,23 @@ def _payment_operator():
     return can_manage_subscriptions()
 
 
+@admin_bp.put("/subscriptions/<tenant>/renewal-pricing")
+@require_auth
+def update_renewal_pricing(tenant):
+    if not _payment_operator():
+        return jsonify({"error": "Permission denied"}), 403
+    try:
+        fields = RenewalPricingPolicy.model_validate(request.get_json(silent=True))
+        policy = renewal_payments.save_pricing_policy(tenant, **fields.model_dump())
+    except renewal_payments.PaymentConflict:
+        return jsonify({"error": "pricing_conflict"}), 409
+    except ValueError:
+        return jsonify({"error": "validation_error"}), 400
+    if policy is None:
+        return jsonify({"error": "not_found"}), 404
+    return jsonify({"pricing_policy": policy}), 200, {"Cache-Control": "no-store"}
+
+
 @admin_bp.route("/subscriptions/<tenant>/renewal-payment", methods=["GET", "POST"])
 @admin_bp.post("/subscriptions/<tenant>/renewal-payment/reconcile", defaults={"reconcile": True})
 @require_auth
@@ -200,11 +247,18 @@ def renewal_payment(tenant, reconcile=False):
             else:
                 fields = RenewalRequest.model_validate(body)
                 renewal = date.fromisoformat(fields.next_renewal_date).isoformat()
+                pricing = fields.pricing.model_dump(exclude_unset=True) if fields.pricing else None
+                verified = None
+                if pricing and pricing.get("period") and not renewal_payments.has_pending_payment(tenant):
+                    verified = read_sales(tenant, pricing["period"])
                 renewal_payments.start(provider, tenant, fields.amount_vnd, renewal,
                                        fields.revision, g.current_user["username"], rate=fields.discount_bps,
-                                       use_discount="discount_bps" in fields.model_fields_set)
+                                       use_discount="discount_bps" in fields.model_fields_set,
+                                       pricing=pricing, verified_sales=verified)
         except renewal_payments.PaymentConflict:
             return jsonify({"error": "payment_conflict"}), 409
+        except SalesUnavailable:
+            return jsonify({"error": "tenant_sales_unavailable"}), 503
         except ValueError:
             return jsonify({"error": "validation_error"}), 400
         except PayOSError:
@@ -212,6 +266,20 @@ def renewal_payment(tenant, reconcile=False):
                 return jsonify({"error": "payment_unconfirmed"}), 503
             # The saved order remains pending even if POST timed out.
     return jsonify(renewal_payments.overview(tenant, bool(provider))), 200, {"Cache-Control": "no-store"}
+
+
+@admin_bp.get("/subscriptions/<tenant>/renewal-sales")
+@require_auth
+def renewal_sales(tenant):
+    if not _payment_operator():
+        return jsonify({"error": "Permission denied"}), 403
+    try:
+        report = read_sales(tenant, request.args.get("period"))
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except SalesUnavailable:
+        return jsonify({"error": "tenant_sales_unavailable"}), 503
+    return jsonify(report), 200, {"Cache-Control": "no-store"}
 
 
 def payos_webhook():

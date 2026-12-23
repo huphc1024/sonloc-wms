@@ -424,3 +424,135 @@ def test_reconcile_while_create_in_flight_does_not_release_lease(api, monkeypatc
             resume.set()
         assert future.result().json["payment"]["id"] == payment["id"]
     assert len(fake.posts) == 1
+
+
+
+def pricing_path(tenant="alpha"):
+    return ROOT + f"/{tenant}/renewal-pricing"
+
+
+def save_pricing(client, mode, revision=0, tenant="alpha", **settings):
+    return client.put(pricing_path(tenant), headers=auth(),
+                      json={"mode": mode, "revision": revision, **settings})
+
+
+def test_pricing_policy_can_be_configured_without_payos_and_is_operator_scoped(setup, monkeypatch):
+    monkeypatch.delenv("WMS_PAYOS_ENABLED")
+    client = create_app().test_client()
+    config = {"mode": "fixed", "revision": 0, "fixed_vnd": 3000000}
+    for uid, status in ((None, 401), (2, 403)):
+        assert client.put(pricing_path(), headers=auth(uid) if uid else {}, json=config).status_code == status
+    assert save_pricing(client, tenant="missing", **config).status_code == 404
+    assert save_pricing(client, "fixed", fixed_vnd=0).status_code == 400
+    assert save_pricing(client, "revenue", rate_bps=True).status_code == 400
+    assert save_pricing(client, "revenue", rate_bps=10001).status_code == 400
+    saved = save_pricing(client, **config)
+    assert saved.status_code == 200, saved.json
+    policy = saved.json["pricing_policy"]
+    assert policy["mode"] == "fixed" and policy["fixed_vnd"] == 3000000
+    assert policy["revision"] == 1 and policy["rate_bps"] is None
+    assert save_pricing(client, **{**config, "fixed_vnd": 2}).status_code == 409
+    result = client.get(PAY, headers=auth()).json
+    assert result == {"enabled": False, "payment": None, "pricing_policy": policy}
+    assert "pricing_policy" not in client.get(PAY.replace("alpha", "beta"), headers=auth()).json
+    assert not setup.posts
+
+
+def test_fixed_pricing_and_revenue_pricing_apply_existing_discount(api):
+    client, fake = api
+    assert save_pricing(client, "fixed", fixed_vnd=3000000).status_code == 200
+    assert start(client, amount_vnd=3000000).status_code == 409
+    assert start(client, amount_vnd=1, pricing={"revision": 1}).status_code == 409
+    assert start(client, amount_vnd=3000000, pricing={"revision": 2}).status_code == 409
+    payment = start(client, amount_vnd=3000000, pricing={"revision": 1}, discount_bps=1000)
+    assert payment.status_code == 200, payment.json
+    assert payment.json["payment"]["amount_vnd"] == 2700000
+    assert payment.json["payment"]["pricing"] == {"revision": 1}
+
+    beta = PAY.replace("alpha", "beta")
+    assert save_pricing(client, "revenue", tenant="beta", rate_bps=100).status_code == 200
+    missing_reference = {"revision": 1, "net_sales_vnd": 280000050}
+    invalid = start(client, beta, amount_vnd=2800001, pricing=missing_reference)
+    assert invalid.status_code == 400, invalid.json
+    sales = {**missing_reference, "sales_reference": "2027-01 / BOOKS-001"}
+    assert start(client, beta, amount_vnd=2800000, pricing=sales).status_code == 409
+    payment = start(client, beta, amount_vnd=2800001, pricing=sales, discount_bps=1000)
+    assert payment.status_code == 200, payment.json
+    price = payment.json["payment"]
+    assert price["pricing"] == sales and price["gross_vnd"] == 2800001
+    assert price["discount_vnd"] == 280000 and price["amount_vnd"] == 2520001
+    assert len(fake.posts) == 2 and len(set(fake.posts)) == 2
+
+
+def test_revenue_quote_retry_uses_saved_basis_after_policy_change(api):
+    client, fake = api
+    assert save_pricing(client, "revenue", rate_bps=100).status_code == 200
+    request_price = {"revision": 1, "net_sales_vnd": 15000000, "sales_reference": "2027-01 / SALES"}
+    fake.timeout = True
+    first = start(client, pricing=request_price)
+    assert first.status_code == 200 and first.json["payment"]["checkout_url"] is None
+    assert first.json["payment"]["pricing"] == request_price
+    assert save_pricing(client, "fixed", revision=1, fixed_vnd=200000).status_code == 200
+    changed = {**request_price, "sales_reference": "2027-01 / DIFFERENT"}
+    assert start(client, pricing=changed).status_code == 409
+    fake.timeout = False
+    fake.missing = True
+    retried = start(client, pricing=request_price)
+    assert retried.status_code == 200, retried.json
+    assert retried.json["payment"]["amount_vnd"] == 150000 and retried.json["payment"]["pricing"] == request_price
+    assert len(fake.posts) == 2 and len(set(fake.posts)) == 1
+
+
+def test_manual_pending_order_can_retry_after_configuration(api):
+    client, fake = api
+    fake.timeout = True
+    manual = start(client)
+    assert manual.status_code == 200 and "pricing" not in manual.json["payment"]
+    assert save_pricing(client, "fixed", fixed_vnd=3000000).status_code == 200
+    fake.timeout = False
+    fake.missing = True
+    retried = start(client)
+    assert retried.status_code == 200 and retried.json["payment"]["amount_vnd"] == ORDER["amount_vnd"]
+    assert retried.json["payment"]["checkout_url"]
+    assert len(fake.posts) == 2 and len(set(fake.posts)) == 1
+
+
+
+def test_automatic_sales_is_revalidated_and_saved_before_payos(api, monkeypatch):
+    client, fake = api
+    month = "2026-12"
+    basis = {"period": month, "records": 2, "excluded": 0, "net_sales_vnd": 280000000}
+    calls = []
+
+    def fetch(tenant, period):
+        calls.append((tenant, period))
+        return dict(basis)
+
+    monkeypatch.setattr("routes.admin.admin_subscriptions.read_sales", fetch)
+    path = ROOT + f"/alpha/renewal-sales?period={month}"
+    assert client.get(path, headers=auth(2)).status_code == 403 and not calls
+    assert client.get(path, headers=auth()).json == basis
+    assert save_pricing(client, "revenue", rate_bps=100).status_code == 200
+    pricing = {"revision": 1, "period": month, "net_sales_vnd": 280000000, "sales_reference": f"WMS:{month}"}
+    basis["net_sales_vnd"] = 270000000
+    assert start(client, amount_vnd=2800000, pricing=pricing).status_code == 409
+    assert not fake.posts
+    basis["net_sales_vnd"] = None
+    basis["excluded"] = 1
+    assert start(client, amount_vnd=2800000, pricing=pricing).status_code == 409
+    basis["net_sales_vnd"] = 280000000
+    basis["excluded"] = 0
+    registered = start(client, amount_vnd=2800000, discount_bps=1000, pricing=pricing)
+    assert registered.status_code == 200, registered.json
+    assert registered.json["payment"]["amount_vnd"] == 2520000
+    assert registered.json["payment"]["pricing"] == pricing
+    with closing(sqlite3.connect(fake.path)) as db:
+        snapshot, = db.execute("SELECT pricing_snapshot FROM renewal_payments").fetchone()
+    assert json.loads(snapshot)["tenant_sales"] == basis
+    original_calls = len(calls)
+    assert start(client, amount_vnd=2800000, discount_bps=1000, pricing=pricing).status_code == 200
+    assert len(calls) == original_calls and len(fake.posts) == 1
+    assert client.post(HOOK, json=fake.notice(amount=2520000)).status_code == 200
+    repeat = start(client, next_renewal_date="2027-03-01", revision=2, amount_vnd=2800000,
+                   discount_bps=1000, pricing=pricing)
+    assert repeat.status_code == 409 and len(fake.posts) == 1

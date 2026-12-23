@@ -24,7 +24,7 @@ function response(data, status = 200) {
   return { status, ok: status >= 200 && status < 300, json: async () => data };
 }
 
-function wire({ enabled = true, payment = null } = {}) {
+function wire({ enabled = true, payment = null, pricingPolicy } = {}) {
   const ledger = {
     subscriptions: [{ ...record }],
     today: '2027-01-01',
@@ -32,7 +32,7 @@ function wire({ enabled = true, payment = null } = {}) {
     history: [],
   };
   api.get.mockImplementation(async (path) => path === endpoint
-    ? response({ enabled, payment })
+    ? response({ enabled, payment, pricing_policy: pricingPolicy })
     : response({ ...ledger }));
   return ledger;
 }
@@ -53,6 +53,86 @@ async function fillPayment(section, date = '2027-02-01') {
 
 describe('Operator renewal payments', () => {
   beforeEach(() => { vi.resetAllMocks(); });
+
+  it('saves a fixed tenant fee and shows the estimate with payOS off', async () => {
+    wire({ enabled: false });
+    api.put.mockResolvedValue(response({ pricing_policy: { mode: 'fixed', revision: 1, fixed_vnd: 3000000 } }));
+    const section = await openSubscription();
+    fireEvent.change(await section.findByLabelText('Renewal pricing'), { target: { value: 'fixed' } });
+    fireEvent.change(section.getByLabelText('Fixed fee (VND)'), { target: { value: '3000000' } });
+    fireEvent.click(section.getByRole('button', { name: 'Save renewal pricing' }));
+    expect(await section.findByText('Renewal pricing saved.')).toBeInTheDocument();
+    expect(api.put).toHaveBeenCalledWith('/admin/subscriptions/alpha/renewal-pricing', {
+      mode: 'fixed', revision: 0, fixed_vnd: 3000000,
+    });
+    expect(section.getByText(/Before discount.*3,000,000/)).toBeInTheDocument();
+    expect(section.queryByRole('button', { name: 'Create payment link' })).not.toBeInTheDocument();
+  });
+
+  it('rounds the revenue fee before applying the renewal discount', async () => {
+    wire({ pricingPolicy: { mode: 'revenue', revision: 3, rate_bps: 100 } });
+    api.post.mockResolvedValue(response({ enabled: true, payment: pendingPayment }));
+    const section = await openSubscription();
+    fireEvent.change(await section.findByLabelText('Verified net sales (VND)'), { target: { value: '15050' } });
+    fireEvent.change(section.getByLabelText('Sales verification reference'), { target: { value: ' DEC-close ' } });
+    fireEvent.change(section.getByLabelText('New renewal date'), { target: { value: '2027-02-01' } });
+    fireEvent.change(section.getByLabelText('Discount for this transaction (%)'), { target: { value: '10' } });
+    expect(section.getByText(/Before discount.*151/)).toBeInTheDocument();
+    expect(section.getByText(/After discount.*136/)).toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Create payment link' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(endpoint, {
+      amount_vnd: 151, discount_bps: 1000, next_renewal_date: '2027-02-01', revision: 2,
+      pricing: { revision: 3, net_sales_vnd: 15050, sales_reference: 'DEC-close' },
+    }));
+  });
+
+  it('replays the stored pricing inputs even after a new policy is saved', async () => {
+    const pricing = { revision: 3, net_sales_vnd: 15050, sales_reference: 'DEC-close' };
+    wire({
+      pricingPolicy: { mode: 'fixed', revision: 4, fixed_vnd: 3000000 },
+      payment: { ...pendingPayment, amount_vnd: 151, pricing, pricing_mode: 'revenue', pricing_rate_bps: 100, checkout_url: null },
+    });
+    api.post.mockResolvedValue(response({ enabled: true, payment: pendingPayment }));
+    const section = await openSubscription();
+    expect(await section.findByText('DEC-close', { selector: 'dd' })).toBeInTheDocument();
+    expect(section.getByText('1%', { selector: 'dd' })).toBeInTheDocument();
+    fireEvent.click(await section.findByRole('button', { name: 'Retry the same request' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(endpoint, {
+      amount_vnd: 151, next_renewal_date: '2027-02-01', revision: 2, pricing,
+    }));
+  });
+
+  it('keeps incomplete tenant sales out of the form and submits a verified closed month', async () => {
+    wire({ pricingPolicy: { mode: 'revenue', revision: 3, rate_bps: 100 } });
+    const existingGet = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) => {
+      if (path.endsWith('renewal-sales?period=2026-11')) {
+        return response({ period: '2026-11', net_sales_vnd: null, records: 2, excluded: 1 });
+      }
+      if (path.endsWith('renewal-sales?period=2026-12')) {
+        return response({ period: '2026-12', net_sales_vnd: 280000000, records: 2, excluded: 0 });
+      }
+      return existingGet(path);
+    });
+    api.post.mockResolvedValue(response({ enabled: true, payment: pendingPayment }));
+    const section = await openSubscription();
+    const month = await section.findByLabelText('Closed sales month');
+    const load = section.getByRole('button', { name: 'Load tenant sales' });
+    fireEvent.change(month, { target: { value: '2026-11' } });
+    fireEvent.click(load);
+    expect(await section.findByText(/Some orders or credits lack/)).toBeInTheDocument();
+    expect(section.getByLabelText('Verified net sales (VND)')).toHaveValue(null);
+    fireEvent.change(month, { target: { value: '2026-12' } });
+    fireEvent.click(load);
+    expect(await section.findByText(/Loaded 2 sales/)).toBeInTheDocument();
+    expect(section.getByLabelText('Verified net sales (VND)')).toHaveAttribute('readonly');
+    fireEvent.change(section.getByLabelText('New renewal date'), { target: { value: '2027-02-01' } });
+    fireEvent.click(section.getByRole('button', { name: 'Create payment link' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(endpoint, {
+      amount_vnd: 2800000, next_renewal_date: '2027-02-01', revision: 2,
+      pricing: { revision: 3, period: '2026-12', net_sales_vnd: 280000000, sales_reference: 'WMS:2026-12' },
+    }));
+  });
 
   it('saves a default discount and sends an explicit per-payment override', async () => {
     wire();

@@ -39,6 +39,12 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
   const [result, setResult] = useState(null);
   const [amount, setAmount] = useState('');
   const [override, setOverride] = useState('');
+  const [pricingDraft, setPricingDraft] = useState(null);
+  const [pricingSaved, setPricingSaved] = useState(false);
+  const [sales, setSales] = useState('');
+  const [salesReference, setSalesReference] = useState('');
+  const [salesMonth, setSalesMonth] = useState('');
+  const [salesReport, setSalesReport] = useState(null);
   const [policy, setPolicy] = useState(null);
   const [policySaved, setPolicySaved] = useState(false);
   const [date, setDate] = useState('');
@@ -81,11 +87,15 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
 
   async function submit(event) {
     event.preventDefault();
-    if (busy || ledgerLoading || (refreshFailed && !attempt)) return;
-    const amountVnd = Number(amount);
+    if (busy || ledgerLoading || !result?.enabled || pricingDraft || (refreshFailed && !attempt)) return;
+    const amountVnd = gross;
     if (!attempt && (!Number.isSafeInteger(amountVnd) || amountVnd <= 0
         || !date || date <= today || date <= subscription.renewal_date)) {
       setError('renewalPayment.invalid');
+      return;
+    }
+    if (!attempt && pricingPolicy?.mode === 'revenue' && !salesReference.trim()) {
+      setError('renewalPayment.salesReferenceRequired');
       return;
     }
     if (!attempt && rate == null) {
@@ -97,8 +107,89 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       return;
     }
     const payload = attempt ?? { amount_vnd: amountVnd, next_renewal_date: date, revision: subscription.revision,
-      ...((override !== '' || rate > 0) && { discount_bps: rate }) };
+      ...((override !== '' || rate > 0) && { discount_bps: rate }),
+      ...(pricingPolicy && { pricing: { revision: pricingPolicy.revision,
+        ...(pricingPolicy.mode === 'revenue' && { net_sales_vnd: Number(sales), sales_reference: salesReference.trim(),
+          ...(salesReport && { period: salesReport.period }),
+        }),
+      } }),
+    };
     await updatePayment(payload);
+  }
+
+  function clearSalesReport() {
+    setSalesReport(null);
+    setSales('');
+    setSalesReference('');
+  }
+
+  async function loadTenantSales() {
+    if (disabled || attempt || !salesMonth || salesMonth >= today.slice(0, 7)) return;
+    setBusy(true);
+    setError('');
+    clearSalesReport();
+    try {
+      const response = await api.get(endpoint.replace(/renewal-payment$/, 'renewal-sales')
+        + '?' + new URLSearchParams({ period: salesMonth }));
+      if (!response?.ok) throw new Error();
+      const report = await response.json();
+      if (report.excluded > 0) {
+        setError('renewalPayment.salesIncomplete');
+      } else if (report.period !== salesMonth || !Number.isSafeInteger(report.net_sales_vnd)) {
+        throw new Error();
+      } else if (report.net_sales_vnd < 0) {
+        setError('renewalPayment.salesNegative');
+      } else {
+        setSalesReport(report);
+        setSales(String(report.net_sales_vnd));
+        setSalesReference(`WMS:${report.period}`);
+      }
+    } catch {
+      setError('renewalPayment.salesUnavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function updatePricingDraft(update) {
+    setPricingDraft({ ...pricingForm, ...update });
+    setPricingSaved(false);
+  }
+
+  async function savePricing(event) {
+    event.preventDefault();
+    if (disabled || !pricingDraft) return;
+    const { mode, revision } = pricingDraft;
+    const fixed = mode === 'fixed';
+    const value = fixed ? Number(pricingDraft.value) : percentageToBps(pricingDraft.value);
+    if (!['fixed', 'revenue'].includes(mode) || !Number.isSafeInteger(value) || value <= 0) {
+      setError('renewalPayment.pricingInvalid');
+      return;
+    }
+    setBusy(true);
+    setPricingSaved(false);
+    setError('');
+    try {
+      const response = await api.put(endpoint.replace(/renewal-payment$/, 'renewal-pricing'), {
+        mode, revision, ...(fixed ? { fixed_vnd: value } : { rate_bps: value }),
+      });
+      if (response?.status === 409) {
+        if (await reloadPayment()) {
+          setPricingDraft(null);
+          setError('renewalPayment.pricingConflict');
+        }
+        return;
+      }
+      if (!response?.ok) throw new Error();
+      const data = await response.json();
+      setResult((current) => ({ ...current, pricing_policy: data.pricing_policy }));
+      setPricingDraft(null);
+      setPricingSaved(true);
+    } catch {
+      setError('renewalPayment.requestFailed');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function savePolicy(event) {
@@ -140,6 +231,7 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
         await reloadSubscription();
         if (refreshed) {
           setAttempt(null);
+          if (payload?.pricing?.period) clearSalesReport();
           setError('renewalPayment.conflict');
         }
         return;
@@ -154,6 +246,9 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       if ((data.payment && (data.payment.status !== 'pending' || data.payment.checkout_url)) || !data.enabled) {
         setAttempt(null);
         setAmount('');
+        setSales('');
+        setSalesReference('');
+        setSalesReport(null);
         setOverride('');
         setDate('');
       } else if (!data.payment && (payload || attempt)) {
@@ -179,7 +274,16 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
   const disabled = busy || ledgerLoading;
   const defaultRate = result?.discount_policy_bps ?? 0;
   const rate = override === '' ? defaultRate : percentageToBps(override);
-  const gross = Number(amount);
+  const pricingPolicy = result?.pricing_policy;
+  const pricingForm = pricingDraft ?? {
+    mode: pricingPolicy?.mode ?? '', revision: pricingPolicy?.revision ?? 0,
+    value: pricingPolicy?.mode === 'revenue' ? String(pricingPolicy.rate_bps / 100) : String(pricingPolicy?.fixed_vnd ?? ''),
+  };
+  const salesAmount = Number(sales);
+  const gross = pricingPolicy?.mode === 'revenue'
+    ? (sales !== '' && Number.isSafeInteger(salesAmount) && salesAmount >= 0
+      ? discountVnd(salesAmount, pricingPolicy.rate_bps) : NaN)
+    : (pricingPolicy?.fixed_vnd ?? Number(amount));
   const amountFormat = new Intl.NumberFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
     style: 'currency', currency: 'VND',
   });
@@ -200,6 +304,33 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
       {refreshFailed && <p role="alert">{t('renewalPayment.refreshFailed')}</p>}
       {busy && <p role="status">{t('common.loading')}</p>}
       {copyMessage && <p role="status">{t(copyMessage)}</p>}
+      {result && (
+        <form onSubmit={savePricing}>
+          <div className="form-row">
+            <label className="form-group">{t('renewalPayment.pricingMode')}
+              <select className="form-input" required value={pricingForm.mode} disabled={disabled || Boolean(attempt)}
+                onChange={(event) => updatePricingDraft({ mode: event.target.value, value: '' })}>
+                <option value="" disabled>{t('renewalPayment.pricingLegacy')}</option>
+                <option value="fixed">{t('renewalPayment.pricingFixed')}</option>
+                <option value="revenue">{t('renewalPayment.pricingRevenue')}</option>
+              </select>
+            </label>
+            {pricingForm.mode && <label className="form-group">
+              {t(pricingForm.mode === 'fixed' ? 'renewalPayment.fixedFee' : 'renewalPayment.pricingRate')}
+              <input className="form-input" type="number" required value={pricingForm.value}
+                min={pricingForm.mode === 'fixed' ? 1 : 0.01}
+                max={pricingForm.mode === 'revenue' ? 100 : Number.MAX_SAFE_INTEGER}
+                step={pricingForm.mode === 'fixed' ? 1 : 0.01}
+                disabled={disabled || Boolean(attempt)}
+                onChange={(event) => updatePricingDraft({ value: event.target.value })} />
+            </label>}
+          </div>
+          {pricingDraft && <button className="btn" type="submit" disabled={disabled || Boolean(attempt)}>
+            {t('renewalPayment.savePricing')}
+          </button>}
+          {pricingSaved && <p role="status">{t('renewalPayment.pricingSaved')}</p>}
+        </form>
+      )}
       {result && (
         <form onSubmit={savePolicy}>
           <label className="form-group">{t('renewalPayment.defaultDiscount')}
@@ -235,6 +366,16 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
               <dt>{t('renewalPayment.discount', { rate: payment.discount_bps / 100 })}</dt>
               <dd>{amountFormat.format(payment.discount_vnd)}</dd>
             </>}
+            {payment.pricing && <>
+              <dt>{t('renewalPayment.pricingMode')}</dt>
+              <dd>{t(payment.pricing_mode === 'revenue' ? 'renewalPayment.pricingRevenue' : 'renewalPayment.pricingFixed')}</dd>
+              {payment.pricing_mode === 'revenue' && <>
+                {payment.pricing.period && <><dt>{t('renewalPayment.salesMonth')}</dt><dd>{payment.pricing.period}</dd></>}
+                <dt>{t('renewalPayment.netSales')}</dt><dd>{amountFormat.format(payment.pricing.net_sales_vnd)}</dd>
+                <dt>{t('renewalPayment.pricingRate')}</dt><dd>{payment.pricing_rate_bps / 100}%</dd>
+                <dt>{t('renewalPayment.salesReference')}</dt><dd>{payment.pricing.sales_reference}</dd>
+              </>}
+            </>}
             <dt className="detail-label">{t('renewalPayment.nextDate')}</dt>
             <dd>{payment.next_renewal_date}</dd>
           </dl>
@@ -260,35 +401,66 @@ export default function RenewalPayment({ subscription, today, refreshSubscriptio
         <button type="button" className="btn" disabled={disabled || refreshFailed} onClick={() => updatePayment(attempt ?? {
           amount_vnd: payment.gross_vnd ?? payment.amount_vnd, next_renewal_date: payment.next_renewal_date,
           revision: subscription.revision,
-          ...(payment.gross_vnd != null && { discount_bps: payment.discount_bps }),
+          ...(payment.gross_vnd != null && payment.discount_bps != null && { discount_bps: payment.discount_bps }),
+          ...(payment.pricing && { pricing: payment.pricing }),
         })}>
           {t('renewalPayment.retryCreate')}
         </button>
       )}
       {result?.enabled && !eligible && !pending && !review && <p>{t('renewalPayment.ineligible')}</p>}
-      {result?.enabled && !pending && canStart && (eligible || attempt) && (
+      {(result?.enabled || pricingPolicy) && !pending && canStart && (eligible || attempt) && (
         <form onSubmit={submit}>
           <div className="form-row">
-            <label className="form-group">{t('renewalPayment.amount')}
+            {!pricingPolicy && <label className="form-group">{t('renewalPayment.amount')}
               <input className="form-input" type="number" min={1} step={1} required value={amount}
                 readOnly={Boolean(attempt)} disabled={disabled} onChange={(event) => setAmount(event.target.value)} />
-            </label>
-            <label className="form-group">{t('renewalPayment.nextDate')}
+            </label>}
+            {pricingPolicy?.mode === 'revenue' && <>
+              <label className="form-group">{t('renewalPayment.salesMonth')}
+                <input className="form-input" type="month" value={salesMonth} disabled={disabled || Boolean(attempt)}
+                  onChange={(event) => {
+                    if (salesReport) clearSalesReport();
+                    setSalesMonth(event.target.value);
+                  }} />
+              </label>
+              <button type="button" className="btn"
+                disabled={disabled || Boolean(attempt) || !salesMonth || salesMonth >= today.slice(0, 7)}
+                onClick={loadTenantSales}>{t('renewalPayment.loadSales')}</button>
+              <label className="form-group">{t('renewalPayment.netSales')}
+                <input className="form-input" type="number" min={0} max={Number.MAX_SAFE_INTEGER} step={1}
+                  required value={sales} aria-describedby="renewal-net-sales-help" readOnly={Boolean(attempt || salesReport)}
+                  disabled={disabled} onChange={(event) => setSales(event.target.value)} />
+              </label>
+              <label className="form-group">{t('renewalPayment.salesReference')}
+                <input className="form-input" type="text" required maxLength={120} value={salesReference}
+                  readOnly={Boolean(attempt || salesReport)} disabled={disabled} onChange={(event) => setSalesReference(event.target.value)} />
+              </label>
+              {salesReport && <button type="button" className="btn" disabled={disabled || Boolean(attempt)}
+                onClick={clearSalesReport}>{t('renewalPayment.enterSalesManually')}</button>}
+            </>}
+            {result.enabled && <label className="form-group">{t('renewalPayment.nextDate')}
               <input className="form-input" type="date" required value={date}
                 readOnly={Boolean(attempt)} disabled={disabled} onChange={(event) => setDate(event.target.value)} />
-            </label>
+            </label>}
             <label className="form-group">{t('renewalPayment.overrideDiscount')}
               <input className="form-input" type="number" min={0} max={100} step="0.01"
                 placeholder={String(defaultRate / 100)} value={override} readOnly={Boolean(attempt)}
                 disabled={disabled} onChange={(event) => setOverride(event.target.value)} />
             </label>
           </div>
-          {amount && Number.isSafeInteger(gross) && gross >= 0 && rate != null && (
-            <p>{t('renewalPayment.afterDiscount')} {amountFormat.format(gross - discountVnd(gross, rate))}</p>
+          {pricingPolicy?.mode === 'revenue' && <p id="renewal-net-sales-help">{t('renewalPayment.netSalesHelp')}</p>}
+          {pricingPolicy?.mode === 'revenue' && salesReport &&
+            <p role="status">{t('renewalPayment.salesLoaded', { count: salesReport.records })}</p>}
+          {(pricingPolicy || amount) && Number.isSafeInteger(gross) && gross >= 0 && rate != null && (
+            <>
+              {pricingPolicy && <p>{t('renewalPayment.beforeDiscount')} {amountFormat.format(gross)}</p>}
+              <p>{t('renewalPayment.afterDiscount')} {amountFormat.format(gross - discountVnd(gross, rate))}</p>
+            </>
           )}
-          <button type="submit" className="btn btn-primary" disabled={disabled || (refreshFailed && !attempt)}>
+          {result.enabled && <button type="submit" className="btn btn-primary"
+            disabled={disabled || Boolean(pricingDraft) || (refreshFailed && !attempt)}>
             {t(attempt ? 'renewalPayment.retryCreate' : 'renewalPayment.create')}
-          </button>
+          </button>}
         </form>
       )}
     </section>

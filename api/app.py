@@ -17,6 +17,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from services.saas_plans import SERVICE_PLANS, validate_pilot_tenant
 from services.subscription_lifecycle import parse_subscription_policy, subscription_lifecycle, subscription_today
 from services.tenant_operations import MONITOR_PATH, valid_monitor_token
+from services.tenant_sales import SALES_PATH, monthly_sales, VIETNAM_TIME
 
 load_dotenv()
 
@@ -213,6 +214,12 @@ def create_app():
             return None
 
     app.config["WMS_SAAS_OPERATOR_IDS"] = frozenset()
+    tenant_root = os.getenv("WMS_SAAS_TENANT_ROOT", "").strip()
+    if subscriptions_path and tenant_root:
+        root = Path(tenant_root)
+        if not root.is_absolute() or not root.is_dir():
+            raise RuntimeError("WMS_SAAS_TENANT_ROOT requires an existing absolute directory")
+        app.config["WMS_SAAS_TENANT_ROOT"] = root.resolve()
     if subscriptions_path:
         path = Path(subscriptions_path)
         if not path.is_absolute() or not path.parent.is_dir():
@@ -669,6 +676,28 @@ def create_app():
                 return {"status": "unavailable"}, 503, {"Cache-Control": "no-store"}
             report = {"version": _code_version, "service_plan": runtime_service_plan()}
             return report, 200, {"Cache-Control": "no-store"}
+
+    billing_token = os.getenv("WMS_TENANT_BILLING_TOKEN", "")
+    if managed_pilot and valid_monitor_token(billing_token) and billing_token != monitor_token:
+        @app.get(SALES_PATH)
+        def tenant_billing_sales():
+            from datetime import datetime
+
+            auth = request.authorization
+            supplied = auth.token if auth and auth.type == "bearer" else None
+            headers = {"Cache-Control": "no-store"}
+            if not valid_monitor_token(supplied) or not compare_digest(supplied, billing_token):
+                return {"error": "not_found"}, 404, headers
+            try:
+                with engine.connect() as connection:
+                    if connection.scalar(text("SELECT current_database()")) != f"wms_pilot_{pilot_tenant}":
+                        return {"error": "sales_unavailable"}, 503, headers
+                    data = monthly_sales(connection, request.args.get("period"), datetime.now(VIETNAM_TIME).date())
+            except ValueError as error:
+                return {"error": str(error)}, 400, headers
+            except SQLAlchemyError:
+                return {"error": "sales_unavailable"}, 503, headers
+            return {"tenant": pilot_tenant, **data}, 200, headers
 
     @app.route("/api/admin/system-info", methods=["GET"])
     @_require_auth

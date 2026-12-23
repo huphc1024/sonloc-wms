@@ -43,10 +43,71 @@ def save_discount_policy(tenant, rate):
     return True
 
 
+def _pricing_policy(db, tenant):
+    row = db.execute("""
+        SELECT mode, revision, fixed_vnd, rate_bps FROM renewal_pricing_policies WHERE tenant=?
+    """, (tenant,)).fetchone()
+    return dict(row) if row else None
+
+
+def save_pricing_policy(tenant, mode, revision, fixed_vnd, rate_bps):
+    with closing(subscriptions.connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM subscriptions WHERE tenant=?", (tenant,)).fetchone():
+            return None
+        policy = _pricing_policy(db, tenant)
+        if revision != (policy["revision"] if policy else 0):
+            raise PaymentConflict
+        db.execute("""
+            INSERT INTO renewal_pricing_policies (tenant, mode, revision, fixed_vnd, rate_bps)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (tenant) DO UPDATE SET mode=excluded.mode, revision=excluded.revision,
+                fixed_vnd=excluded.fixed_vnd, rate_bps=excluded.rate_bps
+        """, (tenant, mode, revision + 1, fixed_vnd, rate_bps))
+        return _pricing_policy(db, tenant)
+
+
+def _snapshot_pricing(db, tenant, amount, pricing, verified_sales):
+    policy = _pricing_policy(db, tenant)
+    if policy is None and pricing is None:
+        return None
+    if policy is None or pricing is None or pricing["revision"] != policy["revision"]:
+        raise PaymentConflict
+    if policy["mode"] == "fixed":
+        if set(pricing) != {"revision"}:
+            raise ValueError("invalid_fixed_pricing")
+        expected = policy["fixed_vnd"]
+    else:
+        if set(pricing) - {"period"} != {"revision", "net_sales_vnd", "sales_reference"}:
+            raise ValueError("incomplete_sales_pricing")
+        if period := pricing.get("period"):
+            if (not verified_sales or verified_sales["period"] != period
+                    or pricing["net_sales_vnd"] != verified_sales["net_sales_vnd"]
+                    or pricing["sales_reference"] != f"WMS:{period}"):
+                raise PaymentConflict
+            if db.execute("""
+                SELECT 1 FROM renewal_payments WHERE tenant=? AND status IN ('paid', 'needs_review')
+                AND json_extract(pricing_snapshot, '$.input.period')=? LIMIT 1
+            """, (tenant, period)).fetchone():
+                raise PaymentConflict
+        expected = discount_vnd(pricing["net_sales_vnd"], policy["rate_bps"])
+        if expected == 0:
+            raise ValueError("zero_renewal_payment")
+    if amount != expected:
+        raise PaymentConflict
+    return json.dumps({"policy": policy, "input": pricing,
+                       **({"tenant_sales": verified_sales} if pricing.get("period") else {})})
+
+
+def _saved_pricing(row):
+    return json.loads(row["pricing_snapshot"]) if row["pricing_snapshot"] else None
+
+
 def overview(tenant, enabled):
     with closing(subscriptions.connect()) as db:
         row = _latest(db, tenant)
         policy = _policy(db, tenant)
+        pricing_policy = _pricing_policy(db, tenant)
     payment = None
     if row:
         payment = {key: row[key] for key in ("id", "amount_vnd", "next_renewal_date", "status")}
@@ -54,10 +115,16 @@ def overview(tenant, enabled):
             payment.update(gross_vnd=row["gross_vnd"], discount_bps=row["discount_bps"],
                            discount_vnd=row["gross_vnd"] - row["amount_vnd"])
         payment["checkout_url"] = row["checkout_url"] if enabled and row["status"] == "pending" else None
-    return {"enabled": enabled, "payment": payment, **({"discount_policy_bps": policy} if policy else {})}
+        if snapshot := _saved_pricing(row):
+            payment.update(pricing=snapshot["input"], pricing_mode=snapshot["policy"]["mode"],
+                           pricing_fixed_vnd=snapshot["policy"]["fixed_vnd"],
+                           pricing_rate_bps=snapshot["policy"]["rate_bps"])
+    return {"enabled": enabled, "payment": payment,
+            **({"discount_policy_bps": policy} if policy else {}),
+            **({"pricing_policy": pricing_policy} if pricing_policy else {})}
 
 
-def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount):
+def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount, pricing=None, verified_sales=None):
     # A short lease covers a process dying between reservation and POST.
     now = int(time.time())
     with closing(subscriptions.connect()) as db, db:
@@ -68,9 +135,11 @@ def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount):
         row = _latest(db, tenant)
         if row and row["status"] == "pending":
             gross = row["gross_vnd"] if row["gross_vnd"] is not None else row["amount_vnd"]
+            snapshot = _saved_pricing(row)
             if ((gross, row["next_renewal_date"], row["revision"]) != (amount, renewal, revision)
                     or (row["gross_vnd"] is not None) != use_discount
-                    or rate is not None and rate != row["discount_bps"]):
+                    or rate is not None and rate != row["discount_bps"]
+                    or pricing != (snapshot["input"] if snapshot else None)):
                 raise PaymentConflict
             if row["link_id"] or (row["create_until"] or 0) > now:
                 return None, False
@@ -78,6 +147,7 @@ def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount):
             return row, False
         if renewal <= max(sub["renewal_date"], subscriptions.subscription_today().isoformat()):
             raise ValueError("invalid_renewal_date")
+        pricing_snapshot = _snapshot_pricing(db, tenant, amount, pricing, verified_sales)
         gross = amount if use_discount else None
         rate = (_policy(db, tenant) if rate is None else rate) if use_discount else None
         if gross is not None:
@@ -91,9 +161,11 @@ def _reserve(tenant, amount, renewal, revision, operator, rate, use_discount):
                 break
         db.execute("""
             INSERT INTO renewal_payments (tenant, order_code, amount_vnd, next_renewal_date,
-                previous_renewal_date, revision, created_by, created_at, create_until, gross_vnd, discount_bps)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (tenant, order, amount, renewal, sub["renewal_date"], revision, operator, _now(), now + 60, gross, rate))
+                previous_renewal_date, revision, created_by, created_at, create_until, gross_vnd, discount_bps,
+                pricing_snapshot)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (tenant, order, amount, renewal, sub["renewal_date"], revision, operator, _now(), now + 60, gross, rate,
+              pricing_snapshot))
         return _latest(db, tenant), True
 
 
@@ -182,8 +254,15 @@ def _sync(provider, row, *, create=False, retry=False, webhook_link=None):
         raise
 
 
-def start(provider, tenant, amount, renewal, revision, operator, *, rate=None, use_discount=False):
-    row, new = _reserve(tenant, amount, renewal, revision, operator, rate, use_discount)
+def has_pending_payment(tenant):
+    with closing(subscriptions.connect()) as db:
+        row = _latest(db, tenant)
+        return bool(row and row["status"] == "pending")
+
+
+def start(provider, tenant, amount, renewal, revision, operator, *, rate=None, use_discount=False, pricing=None,
+          verified_sales=None):
+    row, new = _reserve(tenant, amount, renewal, revision, operator, rate, use_discount, pricing, verified_sales)
     if row:
         _sync(provider, row, create=new, retry=not new)
 

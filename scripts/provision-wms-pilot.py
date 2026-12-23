@@ -84,6 +84,7 @@ def provision(tenant, api_port, output, settings, db_password, admin_password, *
                             **({
                                 "WMS_DELIVERY_TRIPS_ENABLED": "1",
                                 "WMS_TENANT_MONITOR_TOKEN": secrets.token_urlsafe(32),
+                                "WMS_TENANT_BILLING_TOKEN": secrets.token_urlsafe(32),
                             } if onboarding else {}),
                             "CELERY_BROKER_URL": "",
                             "CELERY_RESULT_BACKEND": "",
