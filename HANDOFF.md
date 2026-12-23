@@ -1,5 +1,12 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## FulfillTrack và gợi ý ghép xe · 23/12/2026
+
+- Bản đồ khảo sát khách tiềm năng đã commit cục bộ tại `54c2f52` trên `tp-flow-main/main`, kèm migration `107_survey_prospects.sql`. [Đặc tả bản đồ khảo sát](../tp-flow-main/docs/fulfilltrack-prospect-survey.md)
+- Gợi ý ghép xe đã commit cục bộ tại `3b3049d` trên cùng nhánh. Trong **Chuyến giao hàng → Tạo chuyến → Gợi ý ghép xe**, điều phối khai báo khu vực, khung giờ và tải từng đơn, rồi nhập sức chứa xe. Hệ thống đề xuất nhóm đơn cùng kho, khu vực và ngày giao, có khung giờ chung và vừa cả tải trọng lẫn thể tích. Điều phối xác nhận để tạo chuyến nháp. API kiểm tra lại dữ liệu dưới khóa đơn hàng và ghi xác nhận vào nhật ký. [Đặc tả ghép xe](../tp-flow-main/docs/delivery-load-consolidation.md)
+- Chrome trên tenant giả tạo chuyến nháp hai đơn, 7 kiện, tổng 800 kg và 5 m³. Đã kiểm gợi ý cũ trả `409` sau khi sửa dữ liệu đơn, gửi lại cùng yêu cầu giữ đúng chuyến đã tạo và vẫn tạo được chuyến thủ công. Đạt 12 ca API, 12 ca Admin, build và lint mục tiêu. PostgreSQL 18 cài mới và nâng từ schema `107` đều đạt, chạy lại migration `108` thành công. Các dịch vụ thử đã dừng.
+- Khi phát hành cho tenant, áp `108_delivery_consolidation.sql` trước khi cập nhật API chuyến giao hàng. Tính năng dùng cờ `WMS_DELIVERY_TRIPS_ENABLED` và quyền kho hiện có. Chưa triển khai production. Phần cho thuê kho và pallet cùng migration `106` vẫn ở worktree.
+
 ## Tính phí thuê bao theo doanh nghiệp · 23/12/2026
 
 - Source đã commit cục bộ tại `e45700f` trên `tp-flow-main/main`. Operator chọn phí cố định hoặc tỷ lệ trên doanh thu thuần tại **Thuê bao → Thanh toán gia hạn**. Khi lấy số từ tenant, chọn tháng đã kết thúc theo giờ Việt Nam. API đối chiếu lại số trước khi tạo link và lưu kỳ, doanh thu, tỷ lệ, chiết khấu cùng giao dịch. Kỳ có chứng từ thiếu giá trị hàng hóa VND cần đối soát thủ công.
