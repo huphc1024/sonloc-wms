@@ -127,6 +127,7 @@ const PAGE_GROUPS = [
     labelKey: 'nav.billing',
     pages: [
       { key: 'billing', labelKey: 'users.pageBilling' },
+      { key: 'prospect-survey', labelKey: 'nav.prospects' },
     ],
   },
   {

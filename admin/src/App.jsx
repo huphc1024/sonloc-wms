@@ -65,6 +65,7 @@ import TenantEnvironments from './pages/TenantEnvironments.jsx';
 // loading it lazily keeps them out of the entry bundle (see the 'three'
 // group in vite.config.js).
 const Warehouse3D = lazy(() => import('./pages/Warehouse3D.jsx'));
+const Prospects = lazy(() => import('./pages/Prospects.jsx'));
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -183,6 +184,7 @@ export default function App() {
         <Route path="/delivery-trips" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.deliveryTrips') })}><DeliveryTrips /></ErrorBoundary>} />
         <Route path="/customers" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.customers') })}><Customers /></ErrorBoundary>} />
         <Route path="/rate-cards" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.rateCards') })}><RateCards /></ErrorBoundary>} />
+        <Route path="/prospects" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.prospects') })}><Suspense fallback={null}><Prospects /></Suspense></ErrorBoundary>} />
         <Route path="/invoices" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.invoices') })}><Invoices /></ErrorBoundary>} />
       </Route>
     </Routes>

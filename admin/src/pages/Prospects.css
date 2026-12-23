@@ -1,0 +1,24 @@
+.prospects-filter,.prospect-actions,.prospect-map-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.prospects-filter{margin-bottom:16px}
+.prospects-filter .prospect-field{min-width:150px}
+.prospect-field{display:grid;gap:4px;font-size:13px}
+.prospects-workspace{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr);gap:16px;align-items:start}
+.prospect-map-section{min-width:0}
+.prospect-map-toolbar{min-height:34px;margin-bottom:8px;align-items:center}
+.prospect-map{position:relative;overflow:hidden;contain:paint;height:clamp(340px,70vh,720px);border:1px solid var(--border);border-radius:10px;background:#e1edf6}
+.prospect-map--picking,.prospect-map--picking.leaflet-grab{cursor:crosshair}
+.prospect-pin{display:grid;place-items:center}
+.prospect-pin span{display:block;width:17px;height:17px;border:2px solid white;border-radius:50%;background:var(--pin-color,#1766b2);box-shadow:0 0 0 1px #213d58}
+.prospect-pin.is-selected span{outline:2px solid #102641;outline-offset:2px}
+.prospects-panel{min-width:0}
+.prospects-edit{margin-bottom:16px}
+.prospects-edit fieldset{display:grid;gap:10px;border:0;padding:0;min-width:0}
+.prospects-edit h2,.prospects-list-title{font-size:18px;margin:0 0 10px}
+.prospect-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.prospect-pair input,.prospect-pair select{min-width:0}
+.prospects-list{display:grid;gap:6px;padding:0;margin:0 0 8px;list-style:none;max-height:380px;overflow:auto}
+.prospect-item{display:grid;gap:4px;width:100%;padding:9px;text-align:left;background:var(--surface,white);color:inherit;border:1px solid var(--border,#b6ccdf);border-radius:6px;font:inherit;cursor:pointer}
+.prospect-item[aria-pressed=true]{border-color:#1766b2}
+.prospect-item span{font-size:13px;overflow-wrap:anywhere}
+@media(max-width:835px){.prospects-workspace{grid-template-columns:minmax(0,1fr)}.prospect-map{height:335px}}
+@media(max-width:450px){.prospects-filter .prospect-field{min-width:min(135px,100%);flex:1 1 135px}.prospect-map{height:280px}}

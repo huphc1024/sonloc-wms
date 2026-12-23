@@ -62,6 +62,7 @@ from routes.admin import (  # noqa: E402, F401
     admin_orders,
     admin_pick_batches,
     admin_pos,
+    admin_prospects,
     admin_search,
     admin_subscriptions,
     admin_tokens,

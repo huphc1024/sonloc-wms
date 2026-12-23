@@ -360,7 +360,7 @@ ALL_PAGE_KEYS = (
     # Warehouse Simulation: 2D floor plan with bin positions and item categories.
     "warehouse-simulation",
     # Commercial operations: customers, contracts, rate cards and invoices.
-    "billing",
+    "billing", "prospect-survey",
     # POS Activity dashboard (opt-in via pos_activity_enabled setting).
     "pos-activity",
     "users",

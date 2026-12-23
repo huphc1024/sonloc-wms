@@ -65,6 +65,7 @@ const NAV = [
       labelKey: 'nav.billing',
       items: [
         { to: '/customers', labelKey: 'nav.customers', pageKey: 'billing' },
+        { to: '/prospects', labelKey: 'nav.prospects', pageKey: 'prospect-survey' },
         { to: '/rate-cards', labelKey: 'nav.rateCards', pageKey: 'billing' },
         { to: '/invoices', labelKey: 'nav.invoices', pageKey: 'billing' },
       ],
