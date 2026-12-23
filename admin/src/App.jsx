@@ -51,6 +51,8 @@ import Pallets from './pages/Pallets.jsx';
 import Expiry from './pages/Expiry.jsx';
 import AiAssistant from './pages/AiAssistant.jsx';
 import VehicleMovements from './pages/VehicleMovements.jsx';
+import Attendance from './pages/Attendance.jsx';
+import AttendanceScan from './pages/AttendanceScan.jsx';
 import DeliveryTrips from './pages/DeliveryTrips.jsx';
 import RateCards from './pages/RateCards.jsx';
 import Invoices from './pages/Invoices.jsx';
@@ -84,6 +86,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/attendance/scan" element={<AttendanceScan />} />
       {/* Standalone print views: rendered without the admin Layout
           chrome so they fill the full window and the per-ticket page
           break CSS doesn't have to fight a sidebar/header parent.
@@ -176,6 +179,7 @@ export default function App() {
         <Route path="/expiry" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.expiry') })}><Expiry /></ErrorBoundary>} />
         <Route path="/ai-assistant" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.aiAssistant') })}><AiAssistant /></ErrorBoundary>} />
         <Route path="/vehicle-movements" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.vehicleMovements') })}><VehicleMovements /></ErrorBoundary>} />
+        <Route path="/attendance" element={<Attendance />} />
         <Route path="/delivery-trips" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.deliveryTrips') })}><DeliveryTrips /></ErrorBoundary>} />
         <Route path="/customers" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.customers') })}><Customers /></ErrorBoundary>} />
         <Route path="/rate-cards" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.rateCards') })}><RateCards /></ErrorBoundary>} />

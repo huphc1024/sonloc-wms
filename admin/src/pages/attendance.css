@@ -1,0 +1,45 @@
+.attendance-scan {
+  display: grid;
+  place-items: start center;
+  min-height: 100dvh;
+  padding: clamp(12px, 6vw, 64px) 12px;
+}
+
+.attendance-scan .card {
+  width: min(100%, 440px);
+  border-top: 4px solid var(--primary, #1766b2);
+}
+
+.attendance-scan dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px 20px;
+  margin: 24px 0;
+}
+
+.attendance-scan dd { margin: 0; font-variant-numeric: tabular-nums; }
+.attendance-scan .btn { min-height: 44px; }
+.attendance-scan a { display: inline-block; margin-top: 20px; }
+.attendance-card { margin-bottom: 16px; }
+.attendance-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.attendance-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 12px; }
+.attendance-fields label { display: grid; gap: 4px; min-width: 0; }
+.attendance-fields input, .attendance-fields select { max-width: 100%; }
+.attendance-table { overflow-x: auto; margin: 12px 0; }
+.attendance-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.attendance-table th, .attendance-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--border, #ccd7e2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.attendance-qr {
+  width: fit-content;
+  background: #fff;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+
+.attendance-qr svg { display: block; max-width: 100%; height: auto; }

@@ -18,6 +18,7 @@ const NAV = [
     items: [
       { to: '/', labelKey: 'nav.dashboard', pageKey: 'dashboard' },
       { to: '/inventory', labelKey: 'nav.inventory', pageKey: 'inventory' },
+      { to: '/attendance', labelKey: 'nav.attendance', pageKeys: ['attendance', 'attendance-manage'] },
       { to: '/cycle-counts', labelKey: 'nav.counts', pageKey: 'cycle-counts' },
       { to: '/count-approvals', labelKey: 'nav.approvals', pageKey: 'count-approvals' },
       { to: '/ai-assistant', labelKey: 'nav.aiAssistant', pageKey: 'ai-assistant' },
@@ -116,6 +117,21 @@ export default function Sidebar({ deliveryTripAccess } = {}) {
   const { warehouseId } = useWarehouse();
   const { t } = useLocale();
   const [counts, setCounts] = useState({});
+  const [attendanceUser, setAttendanceUser] = useState(null);
+
+  useEffect(() => {
+    if (!user || (user.role !== 'ADMIN' && !user.allowed_pages?.some(
+      (key) => key === 'attendance' || key === 'attendance-manage',
+    ))) return;
+    let active = true;
+    api.get('/admin/attendance/access').then(async (response) => {
+      if (!response?.ok) return;
+      const access = await response.json();
+      if (active && (access.punch || access.manage)) setAttendanceUser(user);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [user]);
+
   const [subscriptionOperator, setSubscriptionOperator] = useState(null);
 
   useEffect(() => {
@@ -184,6 +200,7 @@ export default function Sidebar({ deliveryTripAccess } = {}) {
   ).map((group) => ({
     ...group,
     items: group.items.filter((item) => {
+      if (item.to === '/attendance' && attendanceUser !== user) return false;
       if (item.pageKey === 'delivery-trips' && !deliveryTripAccess?.allowed) return false;
       return item.operatorOnly ? user && subscriptionOperator === user : canSeeNavItem(user, item);
     }),

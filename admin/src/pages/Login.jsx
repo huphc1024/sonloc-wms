@@ -5,7 +5,7 @@ import { useLocale } from '../i18n/locale.jsx';
 import { BRAND_NAME, BRAND_TAGLINE } from '../brand.js';
 import tpFlowMark from '../tp-flow-mark.svg';
 
-export default function Login() {
+export default function Login({ stayOnPage = false }) {
   const { user, login } = useAuth();
   const { t, locale, setLocale } = useLocale();
   const navigate = useNavigate();
@@ -13,7 +13,7 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [flashMessage, setFlashMessage] = useState(() => {
+  const [flashMessage] = useState(() => {
     try {
       return sessionStorage.getItem('login_flash_message') || '';
     } catch {
@@ -35,6 +35,7 @@ export default function Login() {
     setLoading(true);
     try {
       const userData = await login(username, password);
+      if (stayOnPage) return;
       if (userData && userData.role !== 'ADMIN') {
         setError(t('auth.notAuthorized'));
         setLoading(false);

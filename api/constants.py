@@ -356,7 +356,7 @@ ALL_PAGE_KEYS = (
     # waiting orders, POs, receipts, counts and sales of one warehouse.
     "ai-assistant",
     # Gate/yard vehicle movement log.
-    "vehicle-movements", "delivery-trips",
+    "vehicle-movements", "delivery-trips", "attendance", "attendance-manage",
     # Warehouse Simulation: 2D floor plan with bin positions and item categories.
     "warehouse-simulation",
     # Commercial operations: customers, contracts, rate cards and invoices.

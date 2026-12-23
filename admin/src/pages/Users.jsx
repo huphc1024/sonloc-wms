@@ -78,6 +78,8 @@ const PAGE_GROUPS = [
     pages: [
       { key: 'dashboard', labelKey: 'nav.dashboard' },
       { key: 'inventory', labelKey: 'nav.inventory' },
+      { key: 'attendance', labelKey: 'nav.attendance' },
+      { key: 'attendance-manage', labelKey: 'nav.attendanceManage' },
       { key: 'warehouse-simulation', labelKey: 'users.pageWarehouseSimulation' },
       { key: 'cycle-counts', labelKey: 'users.pageCycleCounts' },
       { key: 'count-approvals', labelKey: 'users.pageCountApprovals' },

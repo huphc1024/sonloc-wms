@@ -48,6 +48,7 @@ def _admin_integrity_error(exc):
 
 from routes.admin import (  # noqa: E402, F401
     admin_ai,
+    admin_attendance,
     admin_dashboard,
     admin_delivery_trips,
     admin_channels,

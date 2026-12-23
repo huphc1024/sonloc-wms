@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "216e5acec84b12340907819ff2e1e1753d1a3304ecaff02eb828a55067c57e87"
+    "sha256": "08d0ff9df567f5ae0430b70a5cba904e1c4d65015eccc1deb2fb4ec6517a035d"
   },
   "migrations": [
     {
@@ -488,6 +488,11 @@
       "id": 104,
       "filename": "104_delivery_rate_cards.sql",
       "sha256": "95eed633db08e12d9610c205f5c3a787a2c457999e9878445ab2c4cccf581d7e"
+    },
+    {
+      "id": 105,
+      "filename": "105_qr_attendance.sql",
+      "sha256": "c03ae6f1f9facc32aa1437d98d3636665a953a7757bed17d656156c0fc61e884"
     }
   ]
 }
