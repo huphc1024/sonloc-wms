@@ -276,7 +276,7 @@
  * complains.
  *
  * The light theme pairs a blue accent with white button text. The
- * dark theme uses a lighter copper accent with dark button text.
+ * dark theme uses a lighter blue accent with dark button text.
  */
 :root {
   color-scheme: light;
@@ -401,8 +401,8 @@
      against a dark panel: #C4722A only manages 4.3:1 there, under the
      4.5:1 small text needs. On a copper fill the label goes dark rather
      than white, for the same reason in reverse. */
-  --accent: #D6883F;
-  --accent-hover: #E09A55;
+  --accent: #75B8F4;
+  --accent-hover: #9BCDFA;
   --on-accent: #1A1A19;
 
   --bg: #1A1A19;
@@ -434,7 +434,7 @@
   --chrome-text: #EDEBE7;
   --chrome-text-muted: rgba(237, 235, 231, 0.65);
   --chrome-hover: rgba(255, 255, 255, 0.06);
-  --chrome-active: rgba(196, 114, 42, 0.22);
+  --chrome-active: rgba(117, 184, 244, 0.22);
   --chrome-line: rgba(255, 255, 255, 0.08);
 
   --sim-empty-bg: #262624;
@@ -444,7 +444,7 @@
   --sim-expired-bg: #2E2715;
   --sim-expired-border: #D4AA3A;
 
-  --focus-ring: 0 0 0 2px rgba(196, 114, 42, 0.28);
+  --focus-ring: 0 0 0 2px rgba(117, 184, 244, 0.28);
 
   --map-surface: #232322;
   --map-surface-2: #282826;

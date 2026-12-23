@@ -1,0 +1,85 @@
+.service-overview {
+  display: grid;
+  gap: 18px;
+  max-width: 1140px;
+}
+
+.service-overview .card {
+  padding: clamp(16px, 2vw, 28px);
+}
+
+.service-overview-summary {
+  border-top: 3px solid var(--accent);
+}
+
+.service-overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+  margin: 0 0 18px;
+}
+
+.service-overview-metrics > div {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.service-overview-metrics dt,
+.service-overview-footer > p,
+.service-setup-heading p {
+  color: var(--text-secondary);
+}
+
+.service-overview-metrics dd {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: clamp(17px, 2vw, 23px);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.service-overview-footer,
+.service-setup-heading,
+.service-setup-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.service-overview-footer > :is(dl, p),
+.service-setup-heading :is(h2, p) {
+  margin: 0;
+}
+
+.service-setup-heading p {
+  margin-top: 5px;
+}
+
+.service-setup ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.service-setup li {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.service-setup li p {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+}
+
+.service-setup li .page-header-actions {
+  margin-top: 10px;
+}

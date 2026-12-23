@@ -40,18 +40,13 @@
  * a white flash on a dark screen that nobody finds until a night shift
  * complains.
  *
- * The accent is copper. It is two different coppers on purpose: the
- * lighter #C4722A does not carry enough contrast against white for
- * button text (3.6:1, under the 4.5:1 that small text needs), so light
- * mode uses a darker one and dark mode uses the lighter, where it sits
- * against a dark panel instead. Brick red, which used to be the accent,
- * now means one thing only: destructive.
+ * Blue is the action accent in both modes.
  */
 :root {
   color-scheme: light;
 
-  --accent: #9C5718;
-  --accent-hover: #8F4F18;
+  --accent: #1766B2;
+  --accent-hover: #12518F;
   /* Label colour on top of an accent fill. */
   --on-accent: #FFFFFF;
   /* The lighter copper. The portal has no dark chrome to sit it on,
@@ -60,25 +55,25 @@
   /* Kept for anything still asking for the old cream. */
   --cream: #FCF4E3;
 
-  --bg: #F6F6F5;
+  --bg: #F2F8FD;
   /* Card, table and dialog surface. Dark mode makes it dark; the name is
      about the role, not the colour. */
   --panel: #FFFFFF;
   --white: var(--panel);
-  --surface: #F1F1EF;
+  --surface: #EAF3FC;
 
-  --text: #1C1B19;
-  --text-secondary: #6E6B66;
+  --text: #10243B;
+  --text-secondary: #475B73;
   /* Placeholders and disabled labels. Deliberately under AA -- it is
      meant to recede, and nothing load-bearing is written in it. */
-  --text-tertiary: #9C9892;
+  --text-tertiary: #6A7E94;
 
-  --border: #E3E2DF;
-  --border-dark: #CFCDC8;
+  --border: #D5E0EB;
+  --border-dark: #A7BDD3;
 
   --success: #1F6F3C;
   --success-bg: #E7F3EB;
-  --warning: #806316;
+  --warning: #775911;
   --warning-bg: #FBF3DE;
   --danger: #8E2715;
   --danger-bg: #FAE7E4;
@@ -98,7 +93,7 @@
   /* The ring antd draws around a focused control. Repeated here so a
      hand-written .form-input and an <Input> look the same when tabbed
      to; the alpha matches antd's controlOutline. */
-  --focus-ring: 0 0 0 2px rgba(156, 87, 24, 0.14);
+  --focus-ring: 0 0 0 2px rgba(23, 102, 178, 0.24);
   /* antd's control height and line-height for the middle / small sizes.
      Hand-written controls sit in the same rows as antd ones, so they
      have to agree on height or every toolbar looks ragged. */
@@ -116,12 +111,8 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* A lighter copper than light mode uses, because here it is read
-     against a dark panel: #C4722A only manages 4.3:1 there, under the
-     4.5:1 small text needs. On a copper fill the label goes dark rather
-     than white, for the same reason in reverse. */
-  --accent: #D6883F;
-  --accent-hover: #E09A55;
+  --accent: #75B8F4;
+  --accent-hover: #9BCDFA;
   --on-accent: #1A1A19;
 
   --bg: #1A1A19;
@@ -148,7 +139,7 @@
   --purple: #9B93E8;
   --purple-bg: #221F33;
 
-  --focus-ring: 0 0 0 2px rgba(196, 114, 42, 0.28);
+  --focus-ring: 0 0 0 2px rgba(117, 184, 244, 0.28);
 
   /* Lifted well clear of the dark fills; #2563EB is 2.4:1 on them. */
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
@@ -566,7 +557,7 @@ select.form-input {
   gap: 4px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-left: 4px solid var(--copper);
+  border-left: 4px solid var(--accent);
   border-radius: var(--radius-lg);
   background: var(--panel);
   color: var(--text);

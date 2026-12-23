@@ -6,6 +6,7 @@ import { FareFields } from './CreateTrip.jsx';
 import { printDeliveryPod } from './printPod.js';
 import { discountVnd, percentageToBps } from '../../utils/discount.js';
 import { integer, tripUrl, useTripRead, useTripWrite } from './requests.js';
+import './tripDetail.css';
 
 export const TRIP_STATUSES = {
   draft: ['deliveryTrips.draft', 'tag-gray'],
@@ -55,7 +56,7 @@ function Stop({ trip, stop, canRecord, save, disabled, setError }) {
   }
 
   return (
-    <section className="section">
+    <section className="section trip-detail-section">
       <h3 className="section-title">{stop.so_number}</h3>
       <p>{stop.delivery_address || '—'}</p>
       <p>{t('deliveryTrips.stopProgress', { done: stop.delivered_packages, total: stop.planned_packages, remaining })}</p>
@@ -193,7 +194,7 @@ function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0, q
   }
 
   return (
-    <section className="section">
+    <section className="section trip-detail-section trip-detail-settlement">
       <h3 className="section-title">{t('deliveryTrips.settlement')}</h3>
       <dl className="detail-grid">
         {['declared_receivable_vnd', 'declared_payable_vnd', 'final_receivable_vnd', 'final_payable_vnd']
@@ -331,7 +332,7 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
       )}
       {trip && (
         <>
-          <dl className="detail-grid">
+          <dl className="detail-grid trip-detail-summary">
             <dt className="detail-label">{t('common.status')}</dt><dd><TripStatus status={trip.status} /></dd>
             <dt className="detail-label">{t('deliveryTrips.source')}</dt><dd>{trip.warehouse_code}</dd>
             <dt className="detail-label">{t('deliveryTrips.carrier')}</dt><dd>{trip.carrier_name}</dd>

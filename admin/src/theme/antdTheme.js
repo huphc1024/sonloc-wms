@@ -38,8 +38,8 @@ export const LIGHT = {
 };
 
 export const DARK = {
-  accent: '#D6883F',
-  accentHover: '#E09A55',
+  accent: '#75B8F4',
+  accentHover: '#9BCDFA',
   onAccent: '#1A1A19',
   copper: '#C4722A',
   bg: '#1A1A19',

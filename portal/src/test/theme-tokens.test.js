@@ -13,7 +13,7 @@
  * It also compares against the admin panel's palette. The two apps are
  * separate deployables and neither imports the other, which is the right
  * boundary -- but it means one brand can end up wearing two shades of
- * copper depending on which app a customer and an operator are looking
+ * blue depending on which app a customer and an operator are looking
  * at, and nothing at runtime would say so.
  */
 
@@ -126,8 +126,6 @@ describe('theme contrast', () => {
   });
 
   it('keeps a button label readable on the accent fill', () => {
-    // This is why the two modes use different coppers: the lighter one
-    // carries only 3.6:1 against white.
     expect(contrast(LIGHT.onAccent, LIGHT.accent)).toBeGreaterThanOrEqual(AA);
     expect(contrast(DARK.onAccent, DARK.accent)).toBeGreaterThanOrEqual(AA);
   });

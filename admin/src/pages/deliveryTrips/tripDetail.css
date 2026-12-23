@@ -1,0 +1,21 @@
+.trip-detail-summary {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.trip-detail-section {
+  padding: clamp(12px, 1.8vw, 20px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.trip-detail-settlement {
+  border-top: 3px solid var(--accent);
+}
+
+.trip-detail-section > .section-title {
+  margin-top: 0;
+}
