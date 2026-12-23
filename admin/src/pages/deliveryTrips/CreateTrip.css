@@ -1,0 +1,147 @@
+.modal.modal-wide:has(.trip-create) {
+  max-width: min(960px, calc(100vw - 24px));
+}
+
+.trip-create fieldset {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.trip-create :is(h3, h4, p) { margin: 0; }
+.trip-create h3 { font-size: 15px; }
+.trip-create h4 { font-size: 14px; }
+
+.trip-create-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.trip-create-fields--vehicle {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .7fr);
+}
+
+.trip-create .form-group {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.trip-create :is(.form-input, .form-select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.trip-create-section {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.trip-create-section-heading,
+.trip-grouping-result-heading,
+.trip-create-list > li,
+.trip-create-stop,
+.trip-create-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.trip-create-actions { justify-content: flex-end; flex-wrap: wrap; }
+
+.trip-create-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  max-width: 390px;
+}
+
+.trip-create-mode[aria-expanded="true"] {
+  background: var(--surface);
+  border-color: var(--border-dark);
+  font-weight: 600;
+}
+
+.trip-create-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trip-create-list > li { padding: 8px 0; }
+.trip-create-list > li + li { border-top: 1px solid var(--border); }
+.trip-create-list > li > strong { overflow-wrap: anywhere; }
+.trip-create-orders { max-height: 210px; overflow: auto; }
+.trip-create-order { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.trip-create-order > span,
+.trip-grouping-result-heading p { color: var(--text-secondary); font-size: 13px; }
+.trip-create-list .btn { flex-shrink: 0; }
+
+.trip-grouping {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.trip-grouping-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+}
+
+.trip-grouping-orders,
+.trip-grouping-capacity,
+.trip-grouping-plan { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.trip-grouping-capacity { border-inline-start: 1px solid var(--border); padding-inline-start: 16px; }
+.trip-grouping-capacity > .btn { justify-self: start; }
+.trip-create-fields--capacity { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.trip-create-fields--capacity > :first-child { grid-column: 1 / -1; }
+.trip-create-fields--plan > :first-child { grid-column: span 2; }
+
+.trip-grouping-result {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.trip-grouping-result-heading {
+  align-items: baseline;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.trip-grouping-result-heading h4 { font-size: 16px; }
+.trip-grouping-metrics { display: flex; gap: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trip-grouping-metrics strong { font-size: 18px; }
+.trip-create-list > li > span { white-space: nowrap; }
+.trip-grouping-result .trip-create-actions { margin-top: 6px; }
+
+.trip-create-notice { padding: 8px 10px; background: var(--surface); border-radius: 6px; }
+.trip-create-stop { justify-content: flex-start; align-items: end; }
+.trip-create-stop > label { display: grid; gap: 4px; min-width: 0; }
+
+@media (max-width: 640px) {
+  .trip-create fieldset { gap: 14px; }
+  .trip-create-fields--vehicle, .trip-grouping-workspace { grid-template-columns: minmax(0, 1fr); }
+  .trip-grouping-capacity { border-inline-start: 0; padding-inline-start: 0; border-top: 1px solid var(--border); padding-top: 12px; }
+  .trip-create-fields--plan { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trip-create-stop { align-items: end; }
+}

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Modal from '../../components/Modal.jsx';
 import { useLocale } from '../../i18n/locale.jsx';
 import LoadGrouping from './LoadGrouping.jsx';
 import { integer, tripUrl, useTripRead, useTripWrite } from './requests.js';
+import './CreateTrip.css';
 
 export function FareFields({ declared, values, onChange }) {
   const { t } = useLocale();
@@ -22,6 +23,7 @@ export function FareFields({ declared, values, onChange }) {
 
 export default function CreateTrip({ canSettle, onClose, onCreated, refreshList, requestIds }) {
   const { t } = useLocale();
+  const formId = useId();
   const [values, setValues] = useState({});
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
@@ -75,11 +77,16 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
 
   return (
     <Modal title={t('deliveryTrips.create')} size="wide" onClose={() => { if (!busy && !groupingBusy) onClose(); }}
-      footer={<button type="button" className="btn" disabled={busy || groupingBusy} onClick={onClose}>{t('common.close')}</button>}>
+      footer={<div className="trip-create-actions">
+        <button type="button" className="btn" disabled={busy || groupingBusy} onClick={onClose}>{t('common.close')}</button>
+        <button type="submit" form={formId} className="btn btn-primary" disabled={busy || groupingBusy}>
+          {t(busy ? 'common.saving' : 'deliveryTrips.create')}
+        </button>
+      </div>}>
       {error && <p role="alert" className="form-error">{t(error)}</p>}
-      <form onSubmit={submit} noValidate>
-        <fieldset disabled={busy || groupingBusy} style={{ border: 0 }}>
-          <div className="form-row">
+      <form id={formId} className="trip-create" onSubmit={submit} noValidate>
+        <fieldset disabled={busy || groupingBusy}>
+          <div className="trip-create-fields trip-create-fields--vehicle">
             <label className="form-group">{t('deliveryTrips.source')}
               <select className="form-select" value={values.warehouse_id || ''} onChange={(event) => {
                 change('warehouse_id', event.target.value);
@@ -107,11 +114,16 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
           {warehouses?.error && <p role="alert">{t('deliveryTrips.loadFailed')}</p>}
           {warehouses?.data?.warehouses.length === 0 && <p>{t('deliveryTrips.noWarehouses')}</p>}
           {values.warehouse_id && (
-            <section className="section">
-              <h3 className="section-title">{t('deliveryTrips.eligible')}</h3>
-              <div className="filter-bar">
+            <section className="trip-create-section">
+              <div className="trip-create-section-heading">
+                <h3>{t('deliveryTrips.eligible')}</h3>
+                <button type="button" className="btn trip-create-mode" aria-expanded={grouping} onClick={() => setGrouping(!grouping)}>
+                  {t('loadGrouping.title')}
+                </button>
+              </div>
+              <div className="trip-create-search">
                 <input className="form-input" type="search" aria-label={t('deliveryTrips.findOrders')}
-                  value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
+                  placeholder={t('deliveryTrips.findOrders')} value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
                       event.preventDefault();
@@ -123,9 +135,13 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
               {!orders && <p role="status">{t('common.loading')}</p>}
               {orders?.error && <p role="alert">{t('deliveryTrips.loadFailed')}</p>}
               {orders?.data?.orders.length === 0 && <p>{t('deliveryTrips.noOrders')}</p>}
-              <ul style={{ listStyle: 'none' }}>
+              {!grouping && orders?.data?.orders.length > 0 && <ul className="trip-create-list trip-create-orders">
                 {(orders?.data?.orders || []).map((order) => (
                   <li key={order.so_id}>
+                    <div className="trip-create-order">
+                      <strong>{order.so_number}</strong>
+                      <span>{order.customer_name}{order.delivery_address ? ` · ${order.delivery_address}` : ''}</span>
+                    </div>
                     <button type="button" className="btn btn-sm"
                       disabled={stops.some((stop) => stop.so_id === order.so_id)}
                       aria-label={t('deliveryTrips.addOrder', { order: order.so_number })}
@@ -133,35 +149,29 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
                         setConsolidation(null);
                         setStops((previous) => [...previous, { ...order, planned_packages: '' }]);
                       }}>
-                      {order.so_number}
+                      {t('loadGrouping.addOrder')}
                     </button>
-                    {' '}{order.customer_name}{order.delivery_address ? ` · ${order.delivery_address}` : ''}
                   </li>
                 ))}
-              </ul>
+              </ul>}
+              {grouping && (
+                <LoadGrouping key={values.warehouse_id} orders={orders?.data?.orders || []}
+                  warehouseId={values.warehouse_id} selected={stops.length > 0}
+                  onDisabled={setGroupingBusy} onPlanChange={() => setRevision((value) => value + 1)}
+                  onApply={(grouped, capacity) => {
+                    setStops(grouped);
+                    setConsolidation({ ...capacity, versions: Object.fromEntries(grouped.map((order) => [order.so_id, order.version])) });
+                    setGrouping(false);
+                  }} />
+              )}
             </section>
           )}
-          {values.warehouse_id && (
-            <button type="button" className="btn" aria-expanded={grouping} onClick={() => setGrouping(!grouping)}>
-              {t('loadGrouping.title')}
-            </button>
-          )}
-          {values.warehouse_id && grouping && (
-            <LoadGrouping key={values.warehouse_id} orders={orders?.data?.orders || []}
-              warehouseId={values.warehouse_id} selected={stops.length > 0}
-              onDisabled={setGroupingBusy} onPlanChange={() => setRevision((value) => value + 1)}
-              onApply={(grouped, capacity) => {
-                setStops(grouped);
-                setConsolidation({ ...capacity, versions: Object.fromEntries(grouped.map((order) => [order.so_id, order.version])) });
-                setGrouping(false);
-              }} />
-          )}
           {stops.length > 0 && (
-            <section className="section">
-              <h3 className="section-title">{t('deliveryTrips.selectedOrders')}</h3>
-              {consolidation && <p role="status">{t('loadGrouping.applied')}</p>}
+            <section className="trip-create-section trip-create-selected">
+              <h3>{t('deliveryTrips.selectedOrders')}</h3>
+              {consolidation && <p className="trip-create-notice" role="status">{t('loadGrouping.applied')}</p>}
               {stops.map((stop) => (
-                <div className="filter-bar" key={stop.so_id}>
+                <div className="trip-create-stop" key={stop.so_id}>
                   <label>{t('deliveryTrips.packagesFor', { order: stop.so_number })}
                     <input className="form-input" type="number" min="1" max="2147483647" step="1" value={stop.planned_packages}
                       onChange={(event) => {
@@ -183,9 +193,6 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
             </section>
           )}
           {canSettle && <FareFields declared values={values} onChange={change} />}
-          <button type="submit" className="btn btn-primary">
-            {t(busy ? 'common.saving' : 'deliveryTrips.create')}
-          </button>
         </fieldset>
       </form>
     </Modal>

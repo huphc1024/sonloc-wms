@@ -24,7 +24,7 @@ async function setup() {
     requestIds={{ current: new Map() }} />);
   await screen.findByRole('option', { name: 'WH-A Source A' });
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '4' } });
-  await screen.findByRole('button', { name: /add SO-021/i });
+  fireEvent.click(await screen.findByRole('button', { name: /add SO-021/i }));
   edit('Carrier', 'Carrier A');
   fireEvent.click(screen.getByRole('button', { name: 'Load grouping' }));
 }
@@ -57,7 +57,6 @@ describe('Load grouping in delivery trip creation', () => {
       warehouse_id: 4, version: 0, area: 'Bình Tân', delivery_on: delivery, window_start: '09:00',
       window_end: '11:00', packages: 3, weight_kg: 50, volume_m3: 2,
     }));
-    fireEvent.click(await screen.findByRole('button', { name: /add SO-021/i }));
     edit('Delivery date', delivery);
     edit('Truck capacity (kg)', '200');
     edit('Truck capacity (m³)', '10');

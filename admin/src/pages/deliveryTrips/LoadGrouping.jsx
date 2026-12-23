@@ -36,6 +36,7 @@ export default function LoadGrouping({ orders, warehouseId, selected, onApply, o
   const form = plan?.fields;
   const capacity = { delivery_on: truck.delivery_on, max_weight_kg: Number(truck.max_weight_kg),
     max_volume_m3: Number(truck.max_volume_m3) };
+  const suggestion = result?.suggestion;
 
   function startPlan(order) {
     setError('');
@@ -96,53 +97,83 @@ export default function LoadGrouping({ orders, warehouseId, selected, onApply, o
   }
 
   return (
-    <section className="card" aria-label={t('loadGrouping.title')} style={{ marginBlock: 16 }}>
-      <h3 className="section-title">{t('loadGrouping.title')}</h3>
-      {error && <p role="alert">{t(error)}</p>}
-      {!plan && (
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {orders.map((order) => (
-            <li key={order.so_id} style={{ marginBlock: 4 }}>
-              <button type="button" className="btn btn-sm" disabled={busy}
-                onClick={() => startPlan(order)}>
-                {t('loadGrouping.planOrder', { order: order.so_number })}
-              </button>
-              {order.load_plan && ` · ${order.load_plan.area} · ${order.load_plan.delivery_on}`}
-            </li>
-          ))}
-        </ul>
-      )}
+    <section className="trip-grouping" aria-label={t('loadGrouping.title')}>
+      {error && <p role="alert" className="form-error">{t(error)}</p>}
       {plan && (
-        <div>
-          <h4>{plan.order.so_number}</h4>
-          <div className="form-row">
+        <div className="trip-grouping-plan">
+          <h4>{t('loadGrouping.planOrder', { order: plan.order.so_number })}</h4>
+          <div className="trip-create-fields trip-create-fields--plan">
             {ORDER_FIELDS.map((field) => <Field key={field} field={field} values={form}
               change={(name, value) => setPlan({ ...plan, fields: { ...form, [name]: value } })} />)}
           </div>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={savePlan}>{t('loadGrouping.save')}</button>
-          {' '}<button type="button" className="btn" disabled={busy}
-            onClick={() => { setPlan(null); setError(''); }}>{t('common.cancel')}</button>
+          <div className="trip-create-actions">
+            <button type="button" className="btn" disabled={busy}
+              onClick={() => { setPlan(null); setError(''); }}>{t('common.cancel')}</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={savePlan}>{t('loadGrouping.save')}</button>
+          </div>
         </div>
       )}
-      {!plan && <>
-        <div className="form-row">
-          {TRUCK_FIELDS.map((field) => <Field key={field} field={field} values={truck}
-            change={(name, value) => { setTruck({ ...truck, [name]: value }); setResult(null); }} />)}
-        </div>
-        <button type="button" className="btn" disabled={busy} onClick={suggest}>{t('loadGrouping.suggest')}</button>
-        {result?.suggestion === null && <p role="status">{t('loadGrouping.noSuggestion')}</p>}
-        {result?.suggestion && (
-          <div style={{ marginTop: 12 }}>
-            <p>{result.suggestion.area} · {result.suggestion.window_start}–{result.suggestion.window_end}</p>
-            <p>{t('loadGrouping.totals', { kg: result.suggestion.total_weight_kg, m3: result.suggestion.total_volume_m3 })}</p>
-            <ul>{result.suggestion.stops.map((stop) => <li key={stop.so_id}>{stop.so_number} · {stop.planned_packages}</li>)}</ul>
-            <button type="button" className="btn btn-primary" disabled={busy}
-              onClick={() => { onApply(result.suggestion.stops, result.capacity); setResult(null); }}>
-              {t(selected ? 'loadGrouping.replace' : 'loadGrouping.apply')}
-            </button>
+      {!plan && (
+        <>
+          <div className="trip-grouping-workspace">
+            <div className="trip-grouping-orders">
+              <h4>{t('loadGrouping.orderData')}</h4>
+              {orders.length > 0 && <ul className="trip-create-list trip-create-orders">
+                {orders.map((order) => (
+                  <li key={order.so_id}>
+                    <div className="trip-create-order">
+                      <strong>{order.so_number}</strong>
+                      <span>{order.load_plan ? `${order.load_plan.area} · ${order.load_plan.delivery_on}` : t('loadGrouping.noPlan')}</span>
+                    </div>
+                    <button type="button" className="btn btn-sm" disabled={busy}
+                      aria-label={t('loadGrouping.planOrder', { order: order.so_number })}
+                      onClick={() => startPlan(order)}>
+                      {t(order.load_plan ? 'loadGrouping.editPlan' : 'loadGrouping.addPlan')}
+                    </button>
+                  </li>
+                ))}
+              </ul>}
+            </div>
+            <div className="trip-grouping-capacity">
+              <h4>{t('loadGrouping.truck')}</h4>
+              <div className="trip-create-fields trip-create-fields--capacity">
+                {TRUCK_FIELDS.map((field) => <Field key={field} field={field} values={truck}
+                  change={(name, value) => { setTruck({ ...truck, [name]: value }); setResult(null); }} />)}
+              </div>
+              <button type="button" className="btn trip-create-mode" disabled={busy} onClick={suggest}>{t('loadGrouping.suggest')}</button>
+            </div>
           </div>
-        )}
-      </>}
+          {suggestion === null && <p className="trip-create-notice" role="status">{t('loadGrouping.noSuggestion')}</p>}
+          {suggestion && (
+            <div className="trip-grouping-result">
+              <div className="trip-grouping-result-heading">
+                <div>
+                  <h4>{suggestion.area}</h4>
+                  <p>{suggestion.window_start}–{suggestion.window_end}</p>
+                </div>
+                <div className="trip-grouping-metrics">
+                  <span><strong>{suggestion.total_weight_kg}</strong> kg</span>
+                  <span><strong>{suggestion.total_volume_m3}</strong> m³</span>
+                </div>
+              </div>
+              <ul className="trip-create-list">
+                {suggestion.stops.map((stop) => (
+                  <li key={stop.so_id}>
+                    <strong>{stop.so_number}</strong>
+                    <span>{t('loadGrouping.packageCount', { count: stop.planned_packages })}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="trip-create-actions">
+                <button type="button" className="btn btn-primary" disabled={busy}
+                  onClick={() => { onApply(suggestion.stops, result.capacity); setResult(null); }}>
+                  {t(selected ? 'loadGrouping.replace' : 'loadGrouping.apply')}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }
