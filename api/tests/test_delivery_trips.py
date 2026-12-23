@@ -58,6 +58,72 @@ def db(app, monkeypatch, _db_transaction):
     return _db_transaction
 
 
+LOAD = {"warehouse_id": 1, "area": "North zone", "delivery_on": "2026-12-30",
+        "window_start": "09:00", "window_end": "12:00", "packages": 10,
+        "weight_kg": "12.500", "volume_m3": "1.500", "version": 0}
+CAPACITY = {"delivery_on": LOAD["delivery_on"], "max_weight_kg": 25, "max_volume_m3": 3}
+
+
+def test_consolidation_suggests_compatible_load_and_rechecks_at_create(client, db):
+    headers = operator(db)
+    first, second, adjacent, different_area, different_day = (order(db) for _ in range(5))
+    list_url = BASE + "/eligible-orders"
+
+    def save(sid, **overrides):
+        return client.put(f"{list_url}/{sid}/load-plan", headers=headers, json={**LOAD, **overrides})
+
+    assert save(first).json["load_plan"]["version"] == 1
+    assert save(second, area=" north   ZONE ", window_start="10:00", window_end="11:00").status_code == 200
+    assert save(adjacent, window_start="12:00", window_end="13:00").status_code == 200
+    assert save(different_area, area="South zone").status_code == 200
+    assert save(different_day, delivery_on="2026-12-31").status_code == 200
+    listed = client.get(list_url + "?warehouse_id=1", headers=headers).json["orders"]
+    assert next(row for row in listed if row["so_id"] == first)["load_plan"]["weight_kg"] == 12.5
+
+    suggestion_url = BASE + "/consolidation-suggestion"
+    for limit in ({"max_weight_kg": "24.999"}, {"max_volume_m3": "2.999"}):
+        assert client.post(suggestion_url, headers=headers, json={
+            **CAPACITY, "warehouse_id": 1, **limit,
+        }).json == {"suggestion": None}
+    suggestion = client.post(suggestion_url, headers=headers, json={
+        **CAPACITY, "warehouse_id": 1,
+    }).json["suggestion"]
+    assert [stop["so_id"] for stop in suggestion["stops"]] == [first, second]
+    assert (suggestion["window_start"], suggestion["window_end"]) == ("10:00", "11:00")
+    assert (suggestion["total_weight_kg"], suggestion["total_volume_m3"]) == (25, 3)
+
+    request = create(first, second, consolidation={
+        **CAPACITY, "versions": {str(first): 1, str(second): 1},
+    })
+    assert save(first, version=1, packages=9).json["load_plan"]["version"] == 2
+    assert client.post(BASE, headers=headers, json=request).json == {"error": "consolidation_conflict"}
+    request["consolidation"]["versions"][str(first)] = 2
+    assert client.post(BASE, headers=headers, json=request).json == {"error": "consolidation_conflict"}
+    request["stops"][0]["planned_packages"] = 9
+    created = client.post(BASE, headers=headers, json=request)
+    assert created.status_code == 201, created.json
+    assert client.post(BASE, headers=headers, json=request).json == created.json
+    audit = db.execute(text("""
+        SELECT details->'consolidation' FROM audit_log WHERE action_type='DELIVERY_TRIP_CREATE'
+    """)).scalar_one()
+    assert audit == request["consolidation"]
+    assert save(first, version=2).json == {"error": "order_already_assigned"}
+
+
+def test_load_plan_validates_permission_and_version(client, db, app, monkeypatch):
+    headers = operator(db)
+    sid = order(db)
+    url = f"{BASE}/eligible-orders/{sid}/load-plan"
+    assert client.put(url, headers=operator(db, warehouse=2), json=LOAD).status_code == 403
+    assert client.put(url, headers=operator(db, pages=()), json=LOAD).status_code == 403
+    assert client.put(url, headers=headers, json={**LOAD, "window_end": "09:00"}).status_code == 400
+    assert client.put(url, headers=headers, json={**LOAD, "weight_kg": "1.0001"}).status_code == 400
+    assert client.put(url, headers=headers, json=LOAD).status_code == 200
+    assert client.put(url, headers=headers, json=LOAD).json == {"error": "load_plan_conflict"}
+    monkeypatch.setitem(app.config, "WMS_DELIVERY_TRIP_WRITES", False)
+    assert client.put(url, headers=headers, json={**LOAD, "version": 1}).status_code == 403
+
+
 def test_customer_rate_card_settlement_keeps_quote_and_discount(client, auth_headers, db):
     rates = BASE + "/rate-cards"
     card = {"warehouse_id": 1, "rate_card_code": "RATE-DEMO-01", "customer_code": "CUST-DEMO",

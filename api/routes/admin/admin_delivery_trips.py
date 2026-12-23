@@ -13,9 +13,12 @@ from constants import ROLE_ADMIN
 from middleware.auth_middleware import check_warehouse_access, require_auth, warehouse_scope_clause
 from middleware.db import with_db
 from routes.admin import admin_bp
-from schemas.delivery_trips import CreateTrip, Delivery, Input, RateCard, Settlement
+from schemas.delivery_trips import CreateTrip, Delivery, Input, LoadPlan, LoadSuggestion, RateCard, Settlement
+from services.delivery_consolidation import read_plans, serialize_plan
 from services.delivery_rates import rate_quotes
-from services.delivery_trips import apply_action, freight_discount_policy, DESTINATION, ELIGIBLE, TripError
+from services.delivery_trips import (
+    DESTINATION, ELIGIBLE, TripError, apply_action, freight_discount_policy, save_order_load_plan, suggest_load,
+)
 
 
 PREFIX = "/delivery-trips"
@@ -60,7 +63,8 @@ def _business(*, billing=False):
                 return jsonify(error="not_found"), 404
             if not _can("delivery-trips") or (billing and not _can("billing")):
                 return jsonify(error="Permission denied"), 403
-            if request.method == "POST" and not _can_write():
+            writing = request.method in ("POST", "PUT")
+            if writing and not _can_write():
                 return jsonify(error="feature_not_in_plan"), 403
             try:
                 result = view(*args, **kwargs)
@@ -68,7 +72,7 @@ def _business(*, billing=False):
                 return jsonify(error=str(exc)), exc.status
             except ValidationError:
                 return jsonify(error="validation_error"), 400
-            if request.method == "POST":
+            if writing:
                 g.db.commit()
             response = current_app.make_response(result)
             response.headers["Cache-Control"] = "no-store"
@@ -129,7 +133,31 @@ def trip_orders():
           AND NOT EXISTS (SELECT 1 FROM delivery_stops s WHERE s.so_id=so.so_id)
         ORDER BY so.shipped_at DESC NULLS LAST, so.so_id DESC LIMIT 50
     """), {"wid": warehouse, "q": _search()}).mappings()
-    return jsonify(orders=[dict(row) for row in rows])
+    orders = [dict(row) for row in rows]
+    if orders:
+        plans = {plan["so_id"]: serialize_plan(plan) for plan in read_plans(g.db, [row["so_id"] for row in orders])}
+        for row in orders:
+            if row["so_id"] in plans:
+                row["load_plan"] = plans[row["so_id"]]
+    return jsonify(orders=orders)
+
+
+@admin_bp.put(PREFIX + "/eligible-orders/<int:so_id>/load-plan")
+@_business()
+def update_order_load_plan(so_id):
+    if not 0 < so_id <= 2**31 - 1:
+        raise TripError("invalid_order", 400)
+    data = _body(LoadPlan)
+    _scope(data["warehouse_id"])
+    return jsonify(load_plan=serialize_plan(save_order_load_plan(g.db, so_id, data)))
+
+
+@admin_bp.post(PREFIX + "/consolidation-suggestion")
+@_business()
+def consolidation_suggestion():
+    data = _body(LoadSuggestion)
+    _scope(data["warehouse_id"])
+    return jsonify(suggestion=suggest_load(g.db, data))
 
 
 def _serialize(row):
@@ -232,6 +260,8 @@ def delivery_detail(trip_id):
 @_business()
 def create_delivery_trip():
     data = _body(CreateTrip)
+    if data["consolidation"] is None:
+        del data["consolidation"]
     _scope(data["warehouse_id"])
     if data["declared_receivable_vnd"] is not None and not _can("billing"):
         raise TripError("Permission denied", 403)

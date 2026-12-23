@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "f9a889986866474558098b6ac9c809ca9ccbacc62c14e4ad6ffc348baf3a2c27"
+    "sha256": "95c13be6ab0773985e55e4e0f0322a108fdbb94f31d06329289848b5453f4290"
   },
   "migrations": [
     {
@@ -498,6 +498,11 @@
       "id": 107,
       "filename": "107_survey_prospects.sql",
       "sha256": "d4adbe7b9253d92097aa40bdc20becbc519dbf9894e4a08c8f78f30a258fef4d"
+    },
+    {
+      "id": 108,
+      "filename": "108_delivery_consolidation.sql",
+      "sha256": "95a7e42c98d0ceb03fc19a3a7591b2e208ff58ca0384b6bcfb54accc8630d24f"
     }
   ]
 }

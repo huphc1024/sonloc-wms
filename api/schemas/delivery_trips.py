@@ -1,5 +1,6 @@
 """Validated inputs for package delivery and settlement."""
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -26,6 +27,45 @@ class Stop(Input):
     planned_packages: Positive
 
 
+LoadMeasure = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=3, allow_inf_nan=False)]
+LocalTime = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+
+
+class LoadPlan(Input):
+    warehouse_id: Positive
+    area: str = Field(min_length=1, max_length=120)
+    delivery_on: date
+    window_start: LocalTime
+    window_end: LocalTime
+    packages: Positive
+    weight_kg: LoadMeasure
+    volume_m3: LoadMeasure
+    version: int = Field(strict=True, ge=0, lt=2**31 - 1)
+
+    @model_validator(mode="after")
+    def valid_load_plan(self):
+        if self.window_start >= self.window_end or not self.area.split():
+            raise ValueError("Invalid delivery area or window")
+        self.area = " ".join(self.area.split())
+        return self
+
+
+class LoadCapacity(Input):
+    delivery_on: date
+    max_weight_kg: LoadMeasure
+    max_volume_m3: LoadMeasure
+
+
+class LoadSuggestion(LoadCapacity):
+    warehouse_id: Positive
+
+
+class Consolidation(LoadCapacity):
+    versions: dict[Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,9}$")], Positive] = Field(
+        min_length=2, max_length=250,
+    )
+
+
 class Freight(Input):
     request_id: str = Field(min_length=1, max_length=128)
     declared_receivable_vnd: Vnd | None = None
@@ -44,6 +84,7 @@ class CreateTrip(Freight):
     carrier_name: str = Field(min_length=1, max_length=200)
     vehicle_plate: str | None = Field(None, max_length=32)
     stops: list[Stop] = Field(min_length=1)
+    consolidation: Consolidation | None = None
 
 
 class Delivery(Input):

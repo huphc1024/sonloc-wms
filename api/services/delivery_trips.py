@@ -5,6 +5,7 @@ import json
 from sqlalchemy import text
 
 from services.audit_service import write_audit_log
+from services.delivery_consolidation import PLAN_COLUMNS, matches_confirmation, pick_suggestion, save_plan
 from services.delivery_rates import rate_quotes
 from services.discounts import FREIGHT_DISCOUNT_SETTING, discount_vnd
 
@@ -41,16 +42,50 @@ def _lock_orders(db, warehouse_id, ids):
     return {row["so_id"]: row for row in rows}
 
 
-def _create(db, data, username):
+def _require_active_warehouse(db, data):
     if not db.execute(text("""
         SELECT 1 FROM warehouses WHERE warehouse_id=:warehouse_id AND is_active FOR SHARE
     """), data).scalar():
         raise TripError("inactive_warehouse")
-    ids = [s["so_id"] for s in data["stops"]]
-    orders = _lock_orders(db, data["warehouse_id"], ids)
+
+
+def _require_unassigned_orders(db, ids):
     # Separate statement after waiting for the SO lock sees the winner's commit.
     if db.execute(text("SELECT 1 FROM delivery_stops WHERE so_id=ANY(:ids) LIMIT 1"), {"ids": ids}).scalar():
         raise TripError("order_already_assigned")
+
+
+def save_order_load_plan(db, so_id, data):
+    _require_active_warehouse(db, data)
+    _lock_orders(db, data["warehouse_id"], [so_id])
+    _require_unassigned_orders(db, [so_id])
+    plan = save_plan(db, so_id, data)
+    if plan is None:
+        raise TripError("load_plan_conflict")
+    return plan
+
+
+def suggest_load(db, data):
+    rows = db.execute(text(f"""
+        SELECT so.so_id, so.so_number, p.area_key, {PLAN_COLUMNS}
+        FROM delivery_order_load_plans p JOIN sales_orders so USING (so_id)
+        JOIN warehouses w USING (warehouse_id)
+        WHERE w.is_active AND so.warehouse_id=:warehouse_id AND {ELIGIBLE}
+          AND p.delivery_on=:delivery_on AND p.weight_kg<=:max_weight_kg AND p.volume_m3<=:max_volume_m3
+          AND NOT EXISTS (SELECT 1 FROM delivery_stops s WHERE s.so_id=so.so_id)
+        ORDER BY p.area_key, p.window_start, p.window_end, so.so_id LIMIT 250
+    """), data).mappings()
+    return pick_suggestion(rows, data)
+
+
+def _create(db, data, username):
+    _require_active_warehouse(db, data)
+    ids = [s["so_id"] for s in data["stops"]]
+    orders = _lock_orders(db, data["warehouse_id"], ids)
+    _require_unassigned_orders(db, ids)
+    confirmation = data.get("consolidation")
+    if confirmation and not matches_confirmation(db, data["stops"], confirmation):
+        raise TripError("consolidation_conflict")
     trip = db.execute(text("""
         INSERT INTO delivery_trips (warehouse_id, carrier_name, vehicle_plate, created_by,
                                     declared_receivable_vnd, declared_payable_vnd)
@@ -62,7 +97,15 @@ def _create(db, data, username):
         INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages, freight_customer_code)
         VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages, :freight_customer_code)
     """), [{**orders[s["so_id"]], **s, "trip_id": trip["trip_id"]} for s in data["stops"]])
-    return trip, {"so_ids": ids}
+    details = {"so_ids": ids}
+    if confirmation:
+        details["consolidation"] = {
+            "delivery_on": confirmation["delivery_on"].isoformat(),
+            "max_weight_kg": float(confirmation["max_weight_kg"]),
+            "max_volume_m3": float(confirmation["max_volume_m3"]),
+            "versions": confirmation["versions"],
+        }
+    return trip, details
 
 
 def _deliver(db, trip, stop_id, data, username):
@@ -167,7 +210,7 @@ def apply_action(db, user, action, data, trip_id=None, stop_id=None):
     username = user["username"]
     key = data.get("request_id")
     if key:
-        encoded = json.dumps([user["user_id"], action, trip_id, stop_id, data], sort_keys=True)
+        encoded = json.dumps([user["user_id"], action, trip_id, stop_id, data], sort_keys=True, default=str)
         fingerprint = hashlib.sha256(encoded.encode()).hexdigest()
         db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 102))"), {"key": key})
         saved = db.execute(text("""
