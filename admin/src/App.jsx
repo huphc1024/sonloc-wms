@@ -55,6 +55,7 @@ import Attendance from './pages/Attendance.jsx';
 import AttendanceScan from './pages/AttendanceScan.jsx';
 import DeliveryTrips from './pages/DeliveryTrips.jsx';
 import RateCards from './pages/RateCards.jsx';
+import Rentals from './pages/Rentals.jsx';
 import Invoices from './pages/Invoices.jsx';
 import Customers from './pages/Customers.jsx';
 import ServiceOverview from './pages/ServiceOverview.jsx';
@@ -184,6 +185,7 @@ export default function App() {
         <Route path="/delivery-trips" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.deliveryTrips') })}><DeliveryTrips /></ErrorBoundary>} />
         <Route path="/customers" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.customers') })}><Customers /></ErrorBoundary>} />
         <Route path="/rate-cards" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.rateCards') })}><RateCards /></ErrorBoundary>} />
+        <Route path="/rentals" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.rentals') })}><Rentals /></ErrorBoundary>} />
         <Route path="/prospects" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.prospects') })}><Suspense fallback={null}><Prospects /></Suspense></ErrorBoundary>} />
         <Route path="/invoices" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.invoices') })}><Invoices /></ErrorBoundary>} />
       </Route>

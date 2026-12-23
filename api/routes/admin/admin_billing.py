@@ -76,15 +76,19 @@ def _create_invoice_from_unbilled(
     if include_unbilled_events:
         events = db.execute(
             text("""
-                SELECT event_id, event_type, reference_table, reference_id,
-                       quantity, unit_price, amount
-                FROM billing_events
-                WHERE customer_id = :cid AND billed = false
-                  AND service_date BETWEEN :ps AND :pe
-                ORDER BY service_date, event_id
-                FOR UPDATE
+                SELECT be.event_id, be.event_type, be.reference_table, be.reference_id,
+                       be.quantity, be.unit_price, be.amount
+                FROM billing_events be
+                WHERE be.customer_id = :cid AND be.billed = false
+                  AND be.service_date BETWEEN :ps AND :pe
+                  AND (be.rental_id IS NULL OR EXISTS (
+                    SELECT 1 FROM billing_rentals r
+                    WHERE r.rental_id = be.rental_id AND r.contract_id = :contract_id
+                  ))
+                ORDER BY be.service_date, be.event_id
+                FOR UPDATE OF be
             """),
-            {"cid": customer_id, "ps": period_start, "pe": period_end},
+            {"cid": customer_id, "ps": period_start, "pe": period_end, "contract_id": contract_id},
         ).fetchall()
         for event in events:
             amount = float(event.amount or 0)
@@ -158,6 +162,15 @@ def _create_invoice_from_unbilled(
 @with_db
 def create_billing_event(validated):
     data = validated.model_dump()
+    if (data["event_type"].strip().upper() in {"SPACE_RENTAL_DAY", "PALLET_RENTAL_DAY"}
+            or (data.get("reference_table") or "").strip().upper() == "BILLING_RENTAL"):
+        return jsonify(error="reserved_rental_event"), 400
+    if (data["event_type"] == "STORAGE_DAY" and data.get("reference_table") == "PALLET"
+            and data.get("reference_id") and data.get("customer_id")):
+        from jobs.billing_tasks import pallet_storage_covered
+
+        if pallet_storage_covered(g.db, data["reference_id"], data["customer_id"]):
+            return jsonify(error="storage_included_in_rental"), 409
     amount = svc_create_billing_event(
         g.db,
         data.get("customer_id"),
@@ -331,11 +344,15 @@ def run_storage_billing():
     """Generate storage-day billing events for a date (YYYY-MM-DD) in body.date or today."""
     body = request.get_json() or {}
     service_date = body.get("date")
-    if not service_date:
-        service_date = date.today().isoformat()
-    from jobs.billing_tasks import _run_storage_billing
+    from jobs.billing_tasks import _run_storage_billing, storage_today
 
-    created = _run_storage_billing(g.db, service_date)
+    try:
+        service_date = date.fromisoformat(service_date).isoformat() if service_date else storage_today().isoformat()
+        created = _run_storage_billing(g.db, service_date)
+    except (TypeError, ValueError) as error:
+        if str(error) == "storage_coverage_requires_daily_record":
+            return jsonify(error=str(error)), 409
+        return jsonify(error="invalid_storage_date"), 400
     g.db.commit()
     return jsonify({"created": created, "date": service_date}), 200
 

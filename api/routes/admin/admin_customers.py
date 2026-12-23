@@ -308,6 +308,12 @@ def update_contract(contract_id, validated):
     data = validated.model_dump(exclude_unset=True)
     if not data:
         return jsonify({"error": "No fields provided"}), 400
+    if "currency" in data and data["currency"] != "VND":
+        g.db.execute(text("SELECT 1 FROM customer_contracts WHERE contract_id=:id FOR UPDATE"),
+                     {"id": contract_id})
+        if g.db.execute(text("SELECT 1 FROM billing_rentals WHERE contract_id=:id LIMIT 1"),
+                        {"id": contract_id}).scalar():
+            return jsonify({"error": "rental_contract_currency_locked"}), 409
     fields = [f"{key} = :{key}" for key in data]
     result = g.db.execute(
         text(f"UPDATE customer_contracts SET {', '.join(fields)}, updated_at = NOW() WHERE contract_id = :contract_id"),

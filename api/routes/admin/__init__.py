@@ -75,5 +75,6 @@ from routes.admin import (  # noqa: E402, F401
     admin_pallets,
     admin_billing,
     admin_rate_cards,
+    admin_rentals,
     admin_vehicle_movements,
 )

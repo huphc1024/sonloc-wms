@@ -7,7 +7,8 @@ per service_date.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -15,23 +16,59 @@ from jobs import celery_app
 
 logger = logging.getLogger(__name__)
 
-_STORAGE_BILLING_SQL = text("""
-    SELECT pallet_id, customer_id, warehouse_id
-    FROM pallets
-    WHERE status = 'STORED' AND customer_id IS NOT NULL
+_COVERED_STORAGE = """
+      EXISTS (
+        SELECT 1 FROM billing_rentals r
+        JOIN customer_contracts cc ON cc.contract_id=r.contract_id
+        WHERE r.kind='space' AND r.includes_storage AND cc.customer_id=p.customer_id
+          AND r.warehouse_id=p.warehouse_id AND (r.zone_id IS NULL OR r.zone_id=b.zone_id)
+          AND r.starts_on <= CAST(:service_date AS date)
+          AND COALESCE(LEAST(r.ends_on, r.returned_on), 'infinity'::date) > CAST(:service_date AS date)
+      )
+"""
+
+_STORAGE_BILLING_SQL = text(f"""
+    SELECT p.pallet_id, p.customer_id, p.warehouse_id
+    FROM pallets p
+    LEFT JOIN bins b ON b.bin_id=p.bin_id
+    WHERE p.status = 'STORED' AND p.customer_id IS NOT NULL
+      AND NOT {_COVERED_STORAGE}
       AND NOT EXISTS (
         SELECT 1 FROM billing_events be
         WHERE be.event_type = 'STORAGE_DAY'
           AND be.reference_table = 'PALLET'
-          AND be.reference_id = pallets.pallet_id
+          AND be.reference_id = p.pallet_id
           AND be.service_date = CAST(:service_date AS date)
       )
 """)
 
 
+def storage_today():
+    return datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+
+
+def pallet_storage_covered(session, pallet_id, customer_id):
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtext('billing_storage_coverage'))"))
+    return session.execute(text(f"""
+        SELECT {_COVERED_STORAGE} FROM pallets p LEFT JOIN bins b ON b.bin_id=p.bin_id
+        WHERE p.pallet_id=:pallet_id AND p.customer_id=:customer_id
+    """), {"pallet_id": pallet_id, "customer_id": customer_id, "service_date": storage_today()}).scalar()
+
+
 def _run_storage_billing(session, service_date: str) -> int:
     from services.billing_service import _find_rate_card
 
+    day = date.fromisoformat(service_date)
+    today = storage_today()
+    if day > today:
+        raise ValueError("storage_date_in_future")
+    session.execute(text("SELECT pg_advisory_xact_lock(hashtext('billing_storage_coverage'))"))
+    if day < today and session.execute(text("""
+        SELECT 1 FROM billing_rentals
+        WHERE includes_storage AND starts_on <= :day
+          AND COALESCE(LEAST(ends_on, returned_on), 'infinity'::date) > :day LIMIT 1
+    """), {"day": day}).scalar():
+        raise ValueError("storage_coverage_requires_daily_record")
     rows = session.execute(
         _STORAGE_BILLING_SQL, {"service_date": service_date},
     ).fetchall()
@@ -39,10 +76,10 @@ def _run_storage_billing(session, service_date: str) -> int:
     for r in rows:
         rate = _find_rate_card(
             session, r.customer_id, "STORAGE",
-            as_of=service_date, warehouse_id=r.warehouse_id,
+            as_of=service_date, warehouse_id=r.warehouse_id, unit="PALLET_DAY",
         )
         unit_price = float(rate.unit_price) if rate else 0
-        session.execute(
+        result = session.execute(
             text("""
                 INSERT INTO billing_events (
                     customer_id, warehouse_id, event_type, reference_table,
@@ -52,6 +89,9 @@ def _run_storage_billing(session, service_date: str) -> int:
                     :cid, :wid, 'STORAGE_DAY', 'PALLET', :rid, 1, :price,
                     :price, :rate_id, CAST(:service_date AS date), NOW()
                 )
+                ON CONFLICT (event_type, reference_table, reference_id, service_date)
+                    WHERE reference_table IS NOT NULL AND reference_id IS NOT NULL
+                DO NOTHING
             """),
             {
                 "cid": r.customer_id,
@@ -62,7 +102,7 @@ def _run_storage_billing(session, service_date: str) -> int:
                 "service_date": service_date,
             },
         )
-        created += 1
+        created += result.rowcount
     return created
 
 
@@ -70,7 +110,7 @@ def _run_storage_billing(session, service_date: str) -> int:
 def daily_storage_billing(self, target_date=None) -> dict:
     """Generate STORAGE_DAY billing events for all stored pallets with customers."""
     if target_date is None:
-        target_date = datetime.now(timezone.utc).date().isoformat()
+        target_date = storage_today().isoformat()
 
     import models.database as db
 

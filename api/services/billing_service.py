@@ -3,7 +3,7 @@ from datetime import date
 from sqlalchemy import text
 
 
-def _find_rate_card(db, customer_id, service_type, as_of=None, warehouse_id=None):
+def _find_rate_card(db, customer_id, service_type, as_of=None, warehouse_id=None, *, unit=None):
     """Find applicable rate card: prefer customer-specific, fall back to global (customer_id IS NULL)."""
     if as_of is None:
         as_of = date.today()
@@ -15,6 +15,7 @@ def _find_rate_card(db, customer_id, service_type, as_of=None, warehouse_id=None
             FROM billing_rate_cards rc
             LEFT JOIN customer_contracts cc ON cc.contract_id = rc.contract_id
             WHERE rc.service_type = :stype
+              AND (CAST(:unit AS text) IS NULL OR rc.unit = :unit)
               AND (rc.customer_id = :cid OR rc.customer_id IS NULL)
               AND (rc.warehouse_id = :wid OR rc.warehouse_id IS NULL)
               AND (rc.effective_from IS NULL OR rc.effective_from <= :as_of)
@@ -33,7 +34,7 @@ def _find_rate_card(db, customer_id, service_type, as_of=None, warehouse_id=None
             LIMIT 1
             """
         ),
-        {"stype": service_type, "cid": customer_id, "wid": warehouse_id, "as_of": as_of},
+        {"stype": service_type, "cid": customer_id, "wid": warehouse_id, "as_of": as_of, "unit": unit},
     ).fetchone()
     return rows
 
@@ -67,6 +68,7 @@ def create_billing_event(
     }.get(event_type, event_type)
     rate = _find_rate_card(
         db, customer_id, service_type, as_of=service_date, warehouse_id=warehouse_id,
+        unit="PALLET_DAY" if event_type == "STORAGE_DAY" and reference_table == "PALLET" else None,
     )
     unit_price = float(rate.unit_price) if rate and rate.unit_price is not None else None
     amount = (float(quantity) * unit_price) if unit_price is not None else 0.0

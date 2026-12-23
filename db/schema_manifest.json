@@ -1,7 +1,7 @@
 {
   "schema": {
     "filename": "schema.sql",
-    "sha256": "95c13be6ab0773985e55e4e0f0322a108fdbb94f31d06329289848b5453f4290"
+    "sha256": "faf4d1d307c79ca3f39721f4882b7c435d377f0a76f2b9638b403f5d1102866a"
   },
   "migrations": [
     {
@@ -493,6 +493,11 @@
       "id": 105,
       "filename": "105_qr_attendance.sql",
       "sha256": "c03ae6f1f9facc32aa1437d98d3636665a953a7757bed17d656156c0fc61e884"
+    },
+    {
+      "id": 106,
+      "filename": "106_billing_rentals.sql",
+      "sha256": "db07eded91c7e5c1ebdb48f473552cf47a96eb0a0f1c216aa4b74d5af96665fe"
     },
     {
       "id": 107,
