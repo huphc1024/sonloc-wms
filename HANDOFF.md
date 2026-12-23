@@ -124,6 +124,8 @@ Còn nghiệm thu trên host đích với hostname/HTTPS, lịch giám sát và 
 
 **Video demo Chrome và chỉnh theme.** `39d2dca` đồng bộ màu xanh TP Flow trong CSS và Ant Design của Portal/Admin, chỉnh bố cục Tổng quan dịch vụ và chi tiết chuyến. Hai build đạt, 45 ca Portal và 58 ca Admin đạt. Quay Chrome giao diện thật trên hai tenant giả bằng quyền Windows thông thường. Thao tác giao 8 + 2, chốt cước và tải CSV chạy qua giao diện và API thật. Đã mở phiếu POD, Portal Alpha, console vận hành và Beta. MP4 H.264 1440 × 880, dài 41 giây, đã kiểm khung hình Portal và chốt cước. Lab đã dừng. [Video](outputs/TP-Flow-Demo.mp4) · [Mốc video](outputs/tmp/tp-flow-demo-final-x53gl2t1/video-capture.json)
 
+**Bản quay sửa đoạn Vận hành.** Video 41 giây có khung Admin mất stylesheet khi chuyển origin đến console operator. Đã quay lại riêng màn Vận hành trên API giả, xác nhận qua HTTP `200 text/css`, đối chiếu SHA-384 với SRI trên bản build và kiểm Chrome đã áp stylesheet trước khi quay. Khung khoảng giây 27 có khung Admin và mốc sao lưu đúng. Đã thay đoạn lỗi và kiểm giải mã toàn bộ MP4 35,4 giây. API/PostgreSQL thử đã dừng. [Video đã sửa](outputs/TP-Flow-Demo.mp4) · [Ảnh màn Vận hành](outputs/TP-Flow-Van-hanh.png) · [Bằng chứng quay lại](outputs/tmp/demo-screen-repaired-nx3vrfa1/operator-capture.json)
+
 ## Lịch sử các lượt bàn giao
 
 Cập nhật ngày 14/12/2026 (giờ Việt Nam). Phạm vi hiện tại là pilot WMS dùng dữ liệu giả. Thương hiệu **TP Flow** dùng tagline **“Khớp từng chuyến, chốt cước nhanh.”** Pilot ứng dụng vẫn **chưa được duyệt**.
