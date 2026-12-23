@@ -1,11 +1,17 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## Cho thuê kho và pallet · 23/12/2026
+
+- Đã commit cục bộ tại `cad46b2` trên `tp-flow-main/main`. Trong **Thanh toán → Cho thuê kho & pallet**, người có quyền Billing theo kho lập phiếu thuê nguyên kho, thuê khu theo giá ngày hoặc m²/ngày, hoặc thuê pallet theo giá pallet/ngày. Hệ thống chặn trùng lịch, ghi nhận trả hoặc hủy, chốt phí theo ngày và đưa phí vào đúng hợp đồng để lập hóa đơn. Bộ chọn kho đã có khoảng cách với bảng. [Đặc tả](../tp-flow-main/docs/warehouse-pallet-rentals.md) · [Ảnh tenant giả](outputs/TP-Flow-Cho-thue-kho-pallet.png)
+- Kiểm lại 4 ca Admin và 3 ca API trên mỗi cơ sở dữ liệu PostgreSQL 18 cài mới và nâng cấp. Trên bản nâng cấp đã có schema `107` và `108`, áp `106` hai lần thành công. Snapshot và 101 migration trong commit khớp manifest. PostgreSQL thử đã dừng.
+- Khi phát hành, áp `106_billing_rentals.sql` trước API và job tính phí. Với tenant có lịch sử đã ghi `107` hoặc `108` nhưng thiếu `106`, đối chiếu lịch sử trên bản sao trước khi chạy migration runner vì runner kiểm tra thứ tự lịch sử. Lượt thử áp SQL trực tiếp đã kiểm schema và nghiệp vụ. Chưa triển khai production.
+
 ## FulfillTrack và gợi ý ghép xe · 23/12/2026
 
 - Bản đồ khảo sát khách tiềm năng đã commit cục bộ tại `54c2f52` trên `tp-flow-main/main`, kèm migration `107_survey_prospects.sql`. [Đặc tả bản đồ khảo sát](../tp-flow-main/docs/fulfilltrack-prospect-survey.md)
 - Gợi ý ghép xe đã commit cục bộ tại `3b3049d` trên cùng nhánh. Trong **Chuyến giao hàng → Tạo chuyến → Gợi ý ghép xe**, điều phối khai báo khu vực, khung giờ và tải từng đơn, rồi nhập sức chứa xe. Hệ thống đề xuất nhóm đơn cùng kho, khu vực và ngày giao, có khung giờ chung và vừa cả tải trọng lẫn thể tích. Điều phối xác nhận để tạo chuyến nháp. API kiểm tra lại dữ liệu dưới khóa đơn hàng và ghi xác nhận vào nhật ký. [Đặc tả ghép xe](../tp-flow-main/docs/delivery-load-consolidation.md)
 - Chrome trên tenant giả tạo chuyến nháp hai đơn, 7 kiện, tổng 800 kg và 5 m³. Đã kiểm gợi ý cũ trả `409` sau khi sửa dữ liệu đơn, gửi lại cùng yêu cầu giữ đúng chuyến đã tạo và vẫn tạo được chuyến thủ công. Đạt 12 ca API, 12 ca Admin, build và lint mục tiêu. PostgreSQL 18 cài mới và nâng từ schema `107` đều đạt, chạy lại migration `108` thành công. Các dịch vụ thử đã dừng.
-- Khi phát hành cho tenant, áp `108_delivery_consolidation.sql` trước khi cập nhật API chuyến giao hàng. Tính năng dùng cờ `WMS_DELIVERY_TRIPS_ENABLED` và quyền kho hiện có. Chưa triển khai production. Phần cho thuê kho và pallet cùng migration `106` vẫn ở worktree.
+- Khi phát hành cho tenant, áp `108_delivery_consolidation.sql` trước khi cập nhật API chuyến giao hàng. Tính năng dùng cờ `WMS_DELIVERY_TRIPS_ENABLED` và quyền kho hiện có. Chưa triển khai production.
 
 ## Tính phí thuê bao theo doanh nghiệp · 23/12/2026
 
