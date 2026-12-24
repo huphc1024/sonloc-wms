@@ -9,7 +9,7 @@ import { useDeliveryTripAccess } from '../pages/deliveryTrips/requests.js';
 
 const PERM_POPUP_COOLDOWN_MS = 5000;
 
-export default function Layout() {
+export default function Layout({ pageAccess: PageAccess }) {
   const { user } = useAuth();
   const deliveryTripAccess = useDeliveryTripAccess(user);
   const { t } = useLocale();
@@ -54,7 +54,7 @@ export default function Layout() {
       <TopBar forced={forced} />
       {!forced && <Sidebar deliveryTripAccess={deliveryTripAccess} />}
       <main className="content">
-        <Outlet context={deliveryTripAccess} />
+        {PageAccess ? <PageAccess><Outlet context={deliveryTripAccess} /></PageAccess> : <Outlet context={deliveryTripAccess} />}
       </main>
       {permError && (
         <Modal

@@ -175,7 +175,7 @@ def me():
             {"uid": user_id},
         ).fetchall()
         all_keys = [r.page_key for r in page_rows]
-        allowed_pages = [k for k in all_keys if k not in override_set]
+        allowed_pages = [k for k in all_keys if k not in override_set and k not in {"settings", "users"}]
         allowed_overrides = [k for k in all_keys if k in override_set]
 
     return jsonify({

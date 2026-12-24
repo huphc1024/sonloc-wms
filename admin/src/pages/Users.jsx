@@ -51,7 +51,7 @@ const ROLE_PRESETS = [
     labelKey: 'users.presetPicker',
     role: 'USER',
     allowed_functions: ['pick', 'pack', 'ship', 'map'],
-    page_keys: ['dashboard', 'inventory', 'warehouse-simulation'],
+    page_keys: ['inventory', 'sales-orders', 'picking-tickets', 'picking-batches'],
   },
   {
     id: 'billing_clerk',
@@ -59,6 +59,20 @@ const ROLE_PRESETS = [
     role: 'USER',
     allowed_functions: [],
     page_keys: ['dashboard', 'billing'],
+  },
+  {
+    id: 'dispatcher',
+    labelKey: 'users.presetDispatcher',
+    role: 'USER',
+    allowed_functions: [],
+    page_keys: ['delivery-trips'],
+  },
+  {
+    id: 'surveyor',
+    labelKey: 'users.presetSurveyor',
+    role: 'USER',
+    allowed_functions: [],
+    page_keys: ['prospect-survey'],
   },
   {
     id: 'receiver',
@@ -133,7 +147,6 @@ const PAGE_GROUPS = [
   {
     labelKey: 'nav.system',
     pages: [
-      { key: 'users', labelKey: 'nav.users' },
       { key: 'api-tokens', labelKey: 'nav.apiTokens' },
       { key: 'inbound', labelKey: 'nav.inboundActivity' },
       { key: 'consumer-groups', labelKey: 'nav.consumerGroups' },
@@ -143,7 +156,6 @@ const PAGE_GROUPS = [
       { key: 'audit-log', labelKey: 'nav.auditLog' },
       { key: 'imports', labelKey: 'users.pageImports' },
       { key: 'integrations', labelKey: 'nav.integrations' },
-      { key: 'settings', labelKey: 'nav.settings' },
     ],
   },
   // Override grants (mig 062): feature-flag grants. Not pages in the
@@ -437,7 +449,7 @@ export default function Users() {
           <div className="form-group">
             <label>{t('common.role')}</label>
             <select className="form-select" value={form.role || ''} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-              {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              {ROLES.map((r) => <option key={r} value={r}>{t(`users.role.${r}`)}</option>)}
             </select>
           </div>
           <div className="form-group">

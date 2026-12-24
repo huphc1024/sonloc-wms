@@ -44,6 +44,7 @@ from middleware.auth_middleware import (
     require_admin_or_page_permission,
     require_auth,
     require_role,
+    warehouse_scope_clause,
 )
 from middleware.db import with_db
 from routes.admin import admin_bp
@@ -112,13 +113,14 @@ from utils.validation import validate_body
 
 @admin_bp.route("/purchase-orders", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("purchase-orders")
+@require_admin_or_page_permission("purchase-orders", "receiving")
 @with_db
 def list_purchase_orders():
     page = request.args.get("page", 1, type=int)
     per_page = min(request.args.get("per_page", 50, type=int), 1000)
 
-    where_clauses, params = [], {}
+    scope, params = warehouse_scope_clause()
+    where_clauses = [f"TRUE {scope}"]
     status = request.args.get("status")
     warehouse_id = request.args.get("warehouse_id", type=int)
     search = (request.args.get("q") or "").strip()
@@ -190,15 +192,18 @@ def list_purchase_orders():
 
 @admin_bp.route("/purchase-orders/<int:po_id>", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("purchase-orders")
+@require_admin_or_page_permission("purchase-orders", "receiving")
 @with_db
 def get_purchase_order(po_id):
+    scope, params = warehouse_scope_clause()
     po = g.db.execute(
-        text("SELECT po_id, po_number, po_barcode, vendor_name, vendor_id, status, expected_date, warehouse_id, notes, created_at, received_at, created_by FROM purchase_orders WHERE po_id = :pid"),
-        {"pid": po_id},
+        text("SELECT po_id, po_number, po_barcode, vendor_name, vendor_id, status, expected_date, warehouse_id, notes, created_at, received_at, created_by FROM purchase_orders WHERE po_id = :pid " + scope),
+        {"pid": po_id, **params},
     ).fetchone()
     if not po:
         return jsonify({"error": "Purchase order not found"}), 404
+    pages = g.current_user.get("allowed_pages")
+    show_cost = pages is None or "purchase-orders" in pages
 
     lines = g.db.execute(
         text("""
@@ -222,7 +227,7 @@ def get_purchase_order(po_id):
             {"po_line_id": l.po_line_id, "line_number": l.line_number, "item_id": l.item_id,
              "sku": l.sku, "item_name": l.item_name, "upc": l.upc, "mpn": l.mpn,
              "quantity_ordered": l.quantity_ordered, "quantity_received": l.quantity_received,
-             "unit_cost": float(l.unit_cost) if l.unit_cost else None, "status": l.status}
+             "unit_cost": float(l.unit_cost) if show_cost and l.unit_cost else None, "status": l.status}
             for l in lines
         ],
     })
@@ -776,9 +781,10 @@ def list_po_receipts(po_id):
     (sku + bin code + receiver + when). Excludes RMA goods-in rows
     (po_id IS NULL) by virtue of the WHERE filter.
     """
+    scope, params = warehouse_scope_clause("r.warehouse_id")
     rows = g.db.execute(
         text(
-            """
+            f"""
             SELECT r.receipt_id, r.po_line_id, r.item_id, r.quantity_received,
                    r.bin_id, r.warehouse_id, r.received_by, r.received_at,
                    r.lot_number, r.serial_number, r.notes, r.external_id,
@@ -790,11 +796,11 @@ def list_po_receipts(po_id):
               JOIN bins  b  ON b.bin_id   = r.bin_id
               LEFT JOIN purchase_order_lines pol
                 ON pol.po_line_id = r.po_line_id
-             WHERE r.po_id = :pid
+             WHERE r.po_id = :pid {scope}
              ORDER BY r.received_at DESC, r.receipt_id DESC
             """
         ),
-        {"pid": po_id},
+        {"pid": po_id, **params},
     ).fetchall()
     return jsonify({
         "po_id": po_id,
@@ -854,6 +860,11 @@ def unreceive_receipt(receipt_id):
         return jsonify({"error": "reason must be a string"}), 422
     if reason and len(reason) > 500:
         return jsonify({"error": "reason must be 500 chars or fewer"}), 422
+
+    scope, params = warehouse_scope_clause()
+    if scope and not g.db.execute(text("SELECT 1 FROM item_receipts WHERE receipt_id = :id " + scope),
+                                  {"id": receipt_id, **params}).scalar():
+        return jsonify({"error": "Receipt not found"}), 404
 
     try:
         result = record_unreceive(

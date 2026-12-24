@@ -1,7 +1,9 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './auth.jsx';
 import { useLocale } from './i18n/locale.jsx';
+import { api } from './api.js';
+import { canSeeNavItem, employeeHome, pageForPath } from './pageAccess.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Layout from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
@@ -68,7 +70,37 @@ import TenantEnvironments from './pages/TenantEnvironments.jsx';
 const Warehouse3D = lazy(() => import('./pages/Warehouse3D.jsx'));
 const Prospects = lazy(() => import('./pages/Prospects.jsx'));
 
-function ProtectedRoute({ children }) {
+function RestrictedPage() {
+  const { t } = useLocale();
+  return <p role="status">{t('auth.notAuthorized')}</p>;
+}
+
+function OperatorPage({ children }) {
+  const [allowed, setAllowed] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/admin/subscriptions/access', { signal: controller.signal, silentPermissionDenied: true })
+      .then(async (result) => Boolean(result?.ok && (await result.json()).allowed))
+      .then((value) => { if (!controller.signal.aborted) setAllowed(value); })
+      .catch(() => { if (!controller.signal.aborted) setAllowed(false); });
+    return () => controller.abort();
+  }, []);
+  if (allowed === null) return null;
+  return allowed ? children : <RestrictedPage />;
+}
+
+function PageAccess({ children }) {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const page = pageForPath(pathname);
+  if (page && !canSeeNavItem(user, page)) {
+    const first = pathname === '/' ? employeeHome(user) : null;
+    return first ? <Navigate to={first} replace /> : <RestrictedPage />;
+  }
+  return page?.operatorOnly ? <OperatorPage>{children}</OperatorPage> : children;
+}
+
+function ProtectedRoute({ children, standalone = false }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return null;
@@ -80,7 +112,7 @@ function ProtectedRoute({ children }) {
   if (user.must_change_password && location.pathname !== '/change-password') {
     return <Navigate to="/change-password" replace />;
   }
-  return children;
+  return standalone ? <PageAccess>{children}</PageAccess> : children;
 }
 
 export default function App() {
@@ -96,7 +128,7 @@ export default function App() {
       <Route
         path="/picking-tickets/print-all"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute standalone>
             <ErrorBoundary fallbackMessage={t('errors.printAllFailed')}>
               <PickingTicketPrintAll />
             </ErrorBoundary>
@@ -110,14 +142,14 @@ export default function App() {
       <Route
         path="/picking-tickets/:soId/print"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute standalone>
             <ErrorBoundary fallbackMessage={t('errors.printFailed')}>
               <PickingTicketPrint />
             </ErrorBoundary>
           </ProtectedRoute>
         }
       />
-      <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+      <Route element={<ProtectedRoute><Layout pageAccess={PageAccess} /></ProtectedRoute>}>
         <Route path="/change-password" element={<ErrorBoundary fallbackMessage={t('errors.changePasswordFailed')}><ChangePassword /></ErrorBoundary>} />
         <Route path="/" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.dashboard') })}><Dashboard /></ErrorBoundary>} />
         <Route path="/inventory" element={<ErrorBoundary fallbackMessage={t('errors.couldNotLoad', { name: t('nav.inventory') })}><Inventory /></ErrorBoundary>} />

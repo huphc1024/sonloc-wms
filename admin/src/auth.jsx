@@ -51,13 +51,9 @@ export function AuthProvider({ children }) {
       // V-021: never echo the raw backend error string to the user.
       throw new Error(friendlyError(data, 'Login failed. Please try again.'));
     }
-    const data = await res.json();
-    // Page permissions (mig 061): USERs are allowed into the admin shell.
-    // Per-page permissions decide what they can actually do; the
-    // sidebar hides ungranted pages and the api gate returns 403 for
-    // direct URL hits. Any user with valid credentials proceeds.
-    setUser(data.user);
-    return data.user;
+    const current = await refreshUser();
+    if (!current) throw new Error('Could not load the authenticated session');
+    return current;
   }
 
   async function logout() {

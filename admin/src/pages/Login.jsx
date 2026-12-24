@@ -34,13 +34,8 @@ export default function Login({ stayOnPage = false }) {
     setError('');
     setLoading(true);
     try {
-      const userData = await login(username, password);
+      await login(username, password);
       if (stayOnPage) return;
-      if (userData && userData.role !== 'ADMIN') {
-        setError(t('auth.notAuthorized'));
-        setLoading(false);
-        return;
-      }
       navigate('/');
     } catch (err) {
       setError(err.message === 'Not authorized' ? t('auth.notAuthorized') : t('auth.wrongCredentials'));

@@ -57,7 +57,7 @@ export default function TopBar({ forced = false }) {
     // tell at a glance whether a deploy landed. /api/admin/system-info is
     // admin-gated, so no fingerprinting concern. Silent on failure -- the
     // version label is informational, not load-bearing.
-    if (forced || !user) return;
+    if (forced || user?.role !== 'ADMIN') return;
     let cancelled = false;
     (async () => {
       try {

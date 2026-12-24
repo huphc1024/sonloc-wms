@@ -2,7 +2,7 @@
 
 from flask import g, jsonify, request
 
-from middleware.auth_middleware import check_warehouse_access, require_auth
+from middleware.auth_middleware import check_warehouse_access, require_admin_or_page_permission, require_auth
 from middleware.db import with_db
 from routes.admin import admin_bp
 from services import dashboard_service as svc
@@ -25,6 +25,7 @@ def _params(allowed):
 
 @admin_bp.route("/dashboard/overview", methods=["GET"])
 @require_auth
+@require_admin_or_page_permission("dashboard")
 @with_db
 def dashboard_overview():
     warehouse_id, days, err = _params(svc.OVERVIEW_DAYS)
@@ -35,6 +36,7 @@ def dashboard_overview():
 
 @admin_bp.route("/dashboard/sales", methods=["GET"])
 @require_auth
+@require_admin_or_page_permission("dashboard")
 @with_db
 def dashboard_sales():
     warehouse_id, days, err = _params(svc.SALES_DAYS)

@@ -19,19 +19,7 @@ const NAV = [
 ];
 
 export function PortalLogo() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="1" y="1" width="30" height="30" rx="5" fill="var(--accent)" />
-      <rect x="7" y="6" width="7.5" height="20" rx="1.5" fill="none" stroke="var(--on-accent)" strokeWidth="1.6" />
-      <rect x="17.5" y="6" width="7.5" height="20" rx="1.5" fill="none" stroke="var(--on-accent)" strokeWidth="1.6" />
-      <line x1="8.5" y1="12" x2="13" y2="12" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-      <line x1="8.5" y1="16" x2="13" y2="16" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-      <line x1="8.5" y1="20" x2="13" y2="20" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-      <line x1="19" y1="12" x2="23.5" y2="12" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-      <line x1="19" y1="16" x2="23.5" y2="16" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-      <line x1="19" y1="20" x2="23.5" y2="20" stroke="var(--on-accent)" strokeWidth="1" opacity="0.4" />
-    </svg>
-  );
+  return <img src="/tp-flow-mark.svg" width="24" height="24" alt="" />;
 }
 
 /** VI / EN switch; shared by the header and the login card. */

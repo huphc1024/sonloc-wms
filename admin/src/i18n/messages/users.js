@@ -9,6 +9,10 @@
  */
 
 export const en = {
+  'users.role.ADMIN': 'System administrator',
+  'users.role.USER': 'Employee',
+  'users.presetDispatcher': 'Dispatcher',
+  'users.presetSurveyor': 'Prospect surveyor',
   'users.adminBypass': 'ADMIN role bypasses page permissions - full access to every web admin page.',
   'users.applyPreset': 'Apply role preset',
   'users.cannotDeleteSelf': 'Cannot delete yourself',
@@ -51,6 +55,10 @@ export const en = {
 };
 
 export const vi = {
+  'users.role.ADMIN': 'Quản trị hệ thống',
+  'users.role.USER': 'Nhân viên',
+  'users.presetDispatcher': 'Điều phối giao hàng',
+  'users.presetSurveyor': 'Khảo sát khách hàng',
   'users.adminBypass': 'Vai trò ADMIN bỏ qua phân quyền trang — toàn quyền với mọi trang quản trị.',
   'users.applyPreset': 'Áp dụng mẫu vai trò',
   'users.cannotDeleteSelf': 'Không thể tự xóa tài khoản của mình',

@@ -116,7 +116,7 @@ def service_overview():
 
 @admin_bp.route("/warehouses", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("warehouses", "inventory")
+@require_admin_or_page_permission("warehouses", "inventory", "receiving", "putaway")
 @with_db
 def list_warehouses():
     page = request.args.get("page", 1, type=int)
@@ -396,14 +396,14 @@ def delete_zone(zone_id):
 
 @admin_bp.route("/bins", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("bins")
+@require_admin_or_page_permission("bins", "receiving")
 @with_db
 def list_bins():
     page = request.args.get("page", 1, type=int)
     per_page = min(request.args.get("per_page", 50, type=int), 1000)
 
-    where_clauses = []
-    params = {}
+    scope, params = warehouse_scope_clause("b.warehouse_id")
+    where_clauses = [f"TRUE {scope}"]
     warehouse_id = request.args.get("warehouse_id", type=int)
     zone_id = request.args.get("zone_id", type=int)
     bin_type = request.args.get("bin_type")

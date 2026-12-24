@@ -17,7 +17,7 @@ from constants import (
     ALL_OVERRIDE_KEYS,
     ALL_PAGE_KEYS,
 )
-from middleware.auth_middleware import require_admin_or_page_permission, require_auth
+from middleware.auth_middleware import check_warehouse_access, require_admin_or_page_permission, require_auth, require_role
 from middleware.db import with_db
 from routes.admin import VALID_ROLES, admin_bp
 from schemas.inventory_adjustments import DirectAdjustmentRequest, ReviewAdjustmentsRequest
@@ -47,7 +47,7 @@ from utils.validation import validate_body
 
 @admin_bp.route("/users", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @with_db
 def list_users():
     page = request.args.get("page", 1, type=int)
@@ -77,7 +77,7 @@ def list_users():
 
 @admin_bp.route("/users", methods=["POST"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @validate_body(CreateUserRequest)
 @with_db
 def create_user(validated):
@@ -120,7 +120,7 @@ def create_user(validated):
 
 @admin_bp.route("/users/<int:user_id>", methods=["PUT"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @validate_body(UpdateUserRequest)
 @with_db
 def update_user(user_id, validated):
@@ -209,7 +209,7 @@ def update_user(user_id, validated):
 
 @admin_bp.route("/users/<int:user_id>", methods=["DELETE"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @with_db
 def delete_user(user_id):
     existing = g.db.execute(text("SELECT user_id FROM users WHERE user_id = :uid"), {"uid": user_id}).fetchone()
@@ -245,7 +245,7 @@ def delete_user(user_id):
 
 @admin_bp.route("/users/<int:user_id>/permissions", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @with_db
 def get_user_permissions(user_id):
     """Return the list of page_keys explicitly granted to a USER.
@@ -280,14 +280,14 @@ def get_user_permissions(user_id):
     return jsonify({
         "user_id": user_id,
         "role": user.role,
-        "page_keys": [r.page_key for r in rows],
+        "page_keys": [r.page_key for r in rows if r.page_key not in {"settings", "users"}],
         "is_full_access": False,
     })
 
 
 @admin_bp.route("/users/<int:user_id>/permissions", methods=["PUT"])
 @require_auth
-@require_admin_or_page_permission("users")
+@require_role("ADMIN")
 @validate_body(UpdateUserPagePermissionsRequest)
 @with_db
 def replace_user_permissions(user_id, validated):
@@ -314,7 +314,7 @@ def replace_user_permissions(user_id, validated):
     # Override grants (mig 062) ride on the same junction
     # table so the multi-select can write them in one PUT. The full
     # acceptable set is ALL_PAGE_KEYS ∪ ALL_OVERRIDE_KEYS.
-    valid_keys = set(ALL_PAGE_KEYS) | set(ALL_OVERRIDE_KEYS)
+    valid_keys = (set(ALL_PAGE_KEYS) - {"settings", "users"}) | set(ALL_OVERRIDE_KEYS)
     unknown = [k for k in requested if k not in valid_keys]
     if unknown:
         return jsonify({
@@ -509,10 +509,16 @@ def list_audit_log():
 
 @admin_bp.route("/dashboard", methods=["GET"])
 @require_auth
-# /dashboard is reachable by any authenticated user so the sidebar can show badges; the response shape is non-sensitive (just counts).
+@require_admin_or_page_permission("dashboard")
 @with_db
 def dashboard():
     warehouse_id = request.args.get("warehouse_id", type=int)
+    if warehouse_id is None and g.current_user["role"] != "ADMIN":
+        return jsonify({"error": "warehouse_id query parameter is required"}), 400
+    if warehouse_id is not None:
+        allowed, denied = check_warehouse_access(warehouse_id)
+        if not allowed:
+            return denied
     wh_filter = "AND warehouse_id = :wid" if warehouse_id else ""
     wh_params = {"wid": warehouse_id} if warehouse_id else {}
 
@@ -665,7 +671,7 @@ def dashboard():
 
 @admin_bp.route("/settings", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("settings")
+@require_role("ADMIN")
 @with_db
 def get_settings():
     rows = g.db.execute(text("SELECT id, key, value, updated_at FROM app_settings ORDER BY key")).fetchall()
@@ -678,9 +684,18 @@ def get_settings():
     })
 
 
+@admin_bp.get("/pos-activity/access")
+@require_auth
+@require_admin_or_page_permission("pos-activity")
+@with_db
+def pos_activity_access():
+    enabled = g.db.execute(text("SELECT value FROM app_settings WHERE key='pos_activity_enabled'")).scalar()
+    return jsonify({"enabled": enabled == "true"})
+
+
 @admin_bp.route("/settings/<setting_key>", methods=["GET"])
 @require_auth
-@require_admin_or_page_permission("settings")
+@require_role("ADMIN")
 @with_db
 def get_setting(setting_key):
     row = g.db.execute(
@@ -694,7 +709,7 @@ def get_setting(setting_key):
 
 @admin_bp.route("/settings", methods=["PUT"])
 @require_auth
-@require_admin_or_page_permission("settings")
+@require_role("ADMIN")
 @validate_body(UpdateSettingsRequest)
 @with_db
 def update_settings(validated):
