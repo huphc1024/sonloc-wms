@@ -1,5 +1,17 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## N?i vi?c tr?n m?y m?i ? 24/12/2026
+
+- Remote d?ng ?? chuy?n m?y l? [huphc1024/sonloc-wms](https://github.com/huphc1024/sonloc-wms). Nh?nh `backup/tp-flow-main` gi? m? ngu?n l?m vi?c hi?n t?i. Nh?nh `chore/rebrand-sonloc` gi? handoff.
+- Clone nh?nh m? ngu?n v?o th? m?c `tp-flow-main`, r?i clone nh?nh handoff v?o th? m?c `sentry-wms` b?n c?nh ?? c?c li?n k?t t??ng ??i trong t?i li?u v?n ??ng.
+
+```powershell
+git clone --branch backup/tp-flow-main https://github.com/huphc1024/sonloc-wms.git tp-flow-main
+git clone --branch chore/rebrand-sonloc https://github.com/huphc1024/sonloc-wms.git sentry-wms
+```
+
+- Xem [h??ng d?n pilot](../tp-flow-main/docs/tp-flow-pilot-handover.md) ?? d?ng m?i tr??ng m?i. C?u h?nh, m?t kh?u v? d? li?u tenant d?ng ngu?n c?p ho?c b?n sao l?u n?i b? ???c duy?t. T?i li?u nh? ??u t? v? media demo n?m trong g?i chuy?n m?y ri?ng.
+
 ## Phân quyền theo màn hình và logo Portal · 24/12/2026
 
 - Source đã commit cục bộ tại `a3980c3` trên `tp-flow-main/main`. Nhân viên chỉ thấy và mở màn Admin được cấp, đăng nhập vào màn được cấp đầu tiên. Cài đặt hệ thống và quản trị người dùng dành cho quản trị hệ thống. Portal chủ hàng hiển thị logo TP Flow khi đăng nhập và trong thanh điều hướng.
