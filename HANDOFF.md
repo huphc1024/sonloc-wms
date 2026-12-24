@@ -1,5 +1,12 @@
 # Bàn giao TP Flow WMS → SaaS
 
+## Phân quyền theo màn hình và logo Portal · 24/12/2026
+
+- Source đã commit cục bộ tại `a3980c3` trên `tp-flow-main/main`. Nhân viên chỉ thấy và mở màn Admin được cấp, đăng nhập vào màn được cấp đầu tiên. Cài đặt hệ thống và quản trị người dùng dành cho quản trị hệ thống. Portal chủ hàng hiển thị logo TP Flow khi đăng nhập và trong thanh điều hướng.
+- Nhân viên có quyền Nhận hàng đọc đơn mua, ô chứa và lịch sử nhận trong phạm vi kho được gán. Giá nhập và quyền quản lý đơn mua vẫn thuộc quyền Đơn mua. Màn Cất hàng dùng danh sách kho được gán.
+- Chrome trên Alpha và Beta đã thử với `tp.demo.kho`: chỉ thấy Nhận hàng và Cất hàng, nhận 1 EA từ đơn mẫu rồi thấy hàng ở khu chờ cất, không gặp lỗi 403 trong luồng. API từ chối tạo đơn mua, truy cập Cài đặt và đọc chi tiết đơn ở kho ngoài phạm vi. Build Admin đạt, 2/2 ca phân quyền Admin đạt với cấu hình Vitest môi trường Node. Lượt chạy theo cấu hình mặc định bị thiếu `pretty-format` trong dependency cục bộ. Bộ API Nhận hàng và hoàn tác nhận đạt 32/33, một ca dừng khi fixture tồn kho dùng khóa xung đột cũ. [Ảnh luồng nhận hàng](outputs/TP-Flow-Demo-Nhan-hang-Dung-quyen.png)
+- Đã xác minh không còn tiến trình lắng nghe ở các cổng demo Alpha, Beta, Portal và console vận hành (`60630–60637`), cùng PostgreSQL demo (`60545`). Khi mở lại demo, khởi động từ source đã commit và chạy lại ca nhân viên Nhận hàng. Chưa triển khai production.
+
 ## Cho thuê kho và pallet · 23/12/2026
 
 - Đã commit cục bộ tại `cad46b2` trên `tp-flow-main/main`. Trong **Thanh toán → Cho thuê kho & pallet**, người có quyền Billing theo kho lập phiếu thuê nguyên kho, thuê khu theo giá ngày hoặc m²/ngày, hoặc thuê pallet theo giá pallet/ngày. Hệ thống chặn trùng lịch, ghi nhận trả hoặc hủy, chốt phí theo ngày và đưa phí vào đúng hợp đồng để lập hóa đơn. Bộ chọn kho đã có khoảng cách với bảng. [Đặc tả](../tp-flow-main/docs/warehouse-pallet-rentals.md) · [Ảnh tenant giả](outputs/TP-Flow-Cho-thue-kho-pallet.png)
