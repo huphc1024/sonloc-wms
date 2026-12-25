@@ -117,6 +117,9 @@ describe('message tables', () => {
       // Vietnamese warehouses say "pallet"; there is no other word
       // for it on the floor.
       'warehouseSimulation.pallet',
+      'rentals.pallet',
+      // The product's own name.
+      'settings.productName',
       // Borrowed into Vietnamese unchanged, like "pallet".
       'customers.email',
       // A marketplace's own name; placeholders that show one.

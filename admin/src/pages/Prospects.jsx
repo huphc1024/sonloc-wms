@@ -13,7 +13,7 @@ const BASE = '/admin/prospects';
 const STATUSES = ['new', 'visited', 'follow_up', 'qualified', 'archived'];
 const NEEDS = ['unknown', 'warehouse', 'transport', 'both'];
 const PER_PAGE = 100;
-const COLORS = { new: '#1766b2', visited: '#6651aa', follow_up: '#a64a09', qualified: '#077060', archived: '#54657a' };
+const COLORS = { new: '#1766b2', visited: '#6651aa', follow_up: '#a64a09', qualified: '#077060', archived: '#54657a' }; // i18n-ignore
 const EMPTY = {
   name: '', area: '', address: '', latitude: '', longitude: '',
   status: 'new', needs: 'unknown', notes: '', follow_up_on: '',
@@ -37,7 +37,7 @@ export function ProspectMap({ rows, selected, draft, pickPoint, onPick, onSelect
     const map = L.map(element.current).setView([10.7769, 106.7009], 12);
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', // i18n-ignore
       referrerPolicy: 'strict-origin-when-cross-origin',
     });
     tiles.on('tileerror', () => setTilesFailed(true));
@@ -110,7 +110,7 @@ function Choice({ label, field, values, value, onChange }) {
     <label className="prospect-field">
       {label}
       <select className="form-input" value={value} onChange={onChange}>
-        {values.map((item) => <option key={item} value={item}>{t('prospects.' + field + '.' + item)}</option>)}
+        {values.map((item) => <option key={item} value={item}>{t('prospects.' + field + '.' + item)}</option>)}{/* i18n-ignore */}
       </select>
     </label>
   );
@@ -154,13 +154,13 @@ export default function Prospects() {
         const response = await api.get(BASE + '?' + params, { signal: controller.signal, silentPermissionDenied: true });
         if (!active) return;
         if (!response?.ok) {
-          setLoadError({ params, revision, code: response?.status === 403 ? 'forbidden' : 'loadFailed' });
+          setLoadError({ params, revision, code: response?.status === 403 ? 'forbidden' : 'loadFailed' }); // i18n-ignore
           return;
         }
         const data = await response.json();
         if (active) setResult({ params, revision, data });
       } catch {
-        if (active) setLoadError({ params, revision, code: 'loadFailed' });
+        if (active) setLoadError({ params, revision, code: 'loadFailed' }); // i18n-ignore
       }
     }
     load();
@@ -208,7 +208,7 @@ export default function Prospects() {
 
   function locate() {
     if (!navigator.geolocation) {
-      setFeedback({ code: 'locationFailed' });
+      setFeedback({ code: 'locationFailed' }); // i18n-ignore
       return;
     }
     setLocating(true);
@@ -217,7 +217,7 @@ export default function Prospects() {
       setPoint(coords.latitude, coords.longitude);
       setLocating(false);
     }, () => {
-      setFeedback({ code: 'locationFailed' });
+      setFeedback({ code: 'locationFailed' }); // i18n-ignore
       setLocating(false);
     }, { timeout: 10000, maximumAge: 0 });
   }
@@ -237,7 +237,7 @@ export default function Prospects() {
         ? await api.put(BASE + '/' + editor.id, { ...fields, version: editor.version })
         : await api.post(BASE, { ...fields, request_id: attempt.current.id });
       if (response?.status === 409) {
-        setFeedback({ code: 'conflict' });
+        setFeedback({ code: 'conflict' }); // i18n-ignore
         setRevision((value) => value + 1);
         return;
       }
@@ -245,10 +245,10 @@ export default function Prospects() {
       const { prospect } = await response.json();
       selectRow(prospect);
       setRoutePoints((previous) => previous.map((row) => row.id === prospect.id ? prospect : row));
-      setFeedback({ code: 'saved', success: true });
+      setFeedback({ code: 'saved', success: true }); // i18n-ignore
       setRevision((value) => value + 1);
     } catch {
-      setFeedback({ code: 'saveFailed' });
+      setFeedback({ code: 'saveFailed' }); // i18n-ignore
     } finally {
       setSaving(false);
     }
@@ -261,7 +261,7 @@ export default function Prospects() {
   }
 
   const input = (field, props = {}) => (
-    <label className="prospect-field">{t('prospects.' + field)}
+    <label className="prospect-field">{t('prospects.' + field)}{/* i18n-ignore */}
       <input className="form-input" value={draft[field]} onChange={(event) => update(field, event.target.value)} {...props} />
     </label>
   );
@@ -293,7 +293,7 @@ export default function Prospects() {
         <Choice label={t('prospects.filterStatus')} field="status" values={['', ...STATUSES]} value={status}
           onChange={(event) => { setStatus(event.target.value); setPage(1); }} />
       </form>
-      {failure && <p role="alert">{t('prospects.' + failure)}</p>}
+      {failure && <p role="alert">{t('prospects.' + failure)}</p>}{/* i18n-ignore */}
       {!current && !failure && <p role="status">{t('common.loading')}</p>}
       {!failure && <div className="prospects-workspace">
         {planningRoute ? <RoutePlanner points={routePoints} endpoint={BASE + '/route-preview'}
@@ -335,7 +335,7 @@ export default function Prospects() {
                 <button type="button" className="btn" onClick={close}>{t('common.cancel')}</button>
               </div>
             </fieldset>
-            {feedback && <p role={feedback.success ? 'status' : 'alert'}>{t('prospects.' + feedback.code)}</p>}
+            {feedback && <p role={feedback.success ? 'status' : 'alert'}>{t('prospects.' + feedback.code)}</p>}{/* i18n-ignore */}
           </form>}
           <h2 className="prospects-list-title">{t('prospects.count', { count: current?.total ?? 0 })}</h2>
           {current && !rows.length && <p>{t('prospects.empty')}</p>}

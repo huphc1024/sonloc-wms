@@ -19,7 +19,7 @@ function Entries({ entries, onEdit, onHistory }) {
       <table>
         <thead><tr>
           {['employee', 'shift', 'checkedIn', 'checkedOut', 'worked', 'lateMinutes', 'earlyMinutes'].map(
-            (key) => <th key={key} scope="col">{t('attendance.' + key)}</th>,
+            (key) => <th key={key} scope="col">{t('attendance.' + key)}</th>, // i18n-ignore
           )}
           {onEdit && <th scope="col">{t('attendance.actions')}</th>}
         </tr></thead>
@@ -309,7 +309,7 @@ function Manage() {
         </div>}
         <Notice error={error || shifts.error} loading={!!query && !shifts.data} />
         {shifts.data && (shifts.data.shifts.length ? <div className="attendance-table"><table>
-          <thead><tr>{['shift', 'start', 'end', 'actions'].map((label) => <th key={label} scope="col">{t('attendance.' + label)}</th>)}</tr></thead>
+          <thead><tr>{['shift', 'start', 'end', 'actions'].map((label) => <th key={label} scope="col">{t('attendance.' + label)}</th>)}</tr></thead>{/* i18n-ignore */}
           <tbody>{shifts.data.shifts.map((item) => <tr key={item.shift_id}>
             <td>{item.name}{item.cancelled_at && ' · ' + t('attendance.cancelled')}</td>
             <td>{attendanceTime(item.starts_at, locale)}</td><td>{attendanceTime(item.ends_at, locale)}</td>

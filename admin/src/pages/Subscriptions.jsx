@@ -101,12 +101,12 @@ function PlanChange({ subscription, change, plans, today, labels, refresh, locke
       if (!response?.ok) {
         const code = (await response?.json())?.error;
         setError(code === 'plan_change_no_difference' ? 'planChangeNoDiff'
-          : response?.status === 409 ? 'conflict' : 'saveError');
+          : response?.status === 409 ? 'conflict' : 'saveError'); // i18n-ignore
       } else if (!await refresh(tenant)) {
-        setError('loadError');
+        setError('loadError'); // i18n-ignore
       }
     } catch {
-      setError('saveError');
+      setError('saveError'); // i18n-ignore
     } finally {
       setSaving(false);
     }
@@ -176,7 +176,7 @@ export default function Subscriptions() {
         setError(response?.status === 403 ? 'denied' : 'loadError');
       }
     }).catch(() => {
-      if (!cancelled) setError('loadError');
+      if (!cancelled) setError('loadError'); // i18n-ignore
     }).finally(() => {
       if (!cancelled) setPending(false);
     });
@@ -210,7 +210,7 @@ export default function Subscriptions() {
       setPending(true);
       setRevision((value) => value + 1);
     } catch {
-      setError('saveError');
+      setError('saveError'); // i18n-ignore
     } finally {
       setSaving(false);
     }

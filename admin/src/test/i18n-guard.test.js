@@ -33,8 +33,16 @@ import { messages } from '../i18n/messages/index.js';
 
 const SRC = `${globalThis.process.cwd()}/src`;
 
-/** Files allowed to carry literals. Empty: every page and component is converted. */
-const UNCONVERTED_COMPONENTS = [];
+/**
+ * Files allowed to carry literals. Every page and component of the app
+ * is converted; what is left is not part of the app.
+ */
+const UNCONVERTED_COMPONENTS = [
+  // Standalone Vietnamese mock served by demo.html, outside the admin
+  // app and its locale switch. Its strings are sample data and copy for
+  // one fixed audience, not screens a user can switch to English.
+  'demo/SettlementDemo.jsx',
+];
 
 const exempt = new Set(UNCONVERTED_COMPONENTS);
 

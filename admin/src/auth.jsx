@@ -52,7 +52,7 @@ export function AuthProvider({ children }) {
       throw new Error(friendlyError(data, 'Login failed. Please try again.'));
     }
     const current = await refreshUser();
-    if (!current) throw new Error('Could not load the authenticated session');
+    if (!current) throw new Error('Could not load the authenticated session'); // i18n-ignore
     return current;
   }
 

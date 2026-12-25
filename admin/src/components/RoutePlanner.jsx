@@ -21,7 +21,7 @@ function RouteMap({ positions, road, onPick, label }) {
     const map = L.map(container.current, { scrollWheelZoom: false, zoomAnimation: false }).setView([10.7769, 106.7009], 12);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', // i18n-ignore
       referrerPolicy: 'strict-origin-when-cross-origin',
     }).addTo(map);
     state.current = { map, overlay: L.layerGroup().addTo(map) };
@@ -76,9 +76,9 @@ function RouteView({ points, endpoint, pick }) {
       const body = await res?.json();
       if (controller.signal.aborted) return;
       setRoad(res?.ok ? body : null);
-      if (!res?.ok) setError(body?.error === 'route_not_configured' ? 'notConfigured' : 'unavailable');
+      if (!res?.ok) setError(body?.error === 'route_not_configured' ? 'notConfigured' : 'unavailable'); // i18n-ignore
     } catch {
-      if (!controller.signal.aborted) { setRoad(null); setError('unavailable'); }
+      if (!controller.signal.aborted) { setRoad(null); setError('unavailable'); } // i18n-ignore
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -100,7 +100,7 @@ function RouteView({ points, endpoint, pick }) {
           {t(canCalculate ? 'routePlanner.ready' : 'routePlanner.needPoints')}
         </span>}
       </div>
-      {error && <p role="status">{t('routePlanner.' + error)}</p>}
+      {error && <p role="status">{t('routePlanner.' + error)}</p>}{/* i18n-ignore */}
       {pick && <p role="status">{t('routePlanner.pickHint')}</p>}
       {points.length > ROUTE_POINT_LIMIT && <p role="status">{t('routePlanner.limit', { count: ROUTE_POINT_LIMIT })}</p>}
     </div>

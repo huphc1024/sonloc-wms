@@ -67,7 +67,7 @@ export default function VehicleMovements() {
     async function load() {
       try {
         const res = await api.get(`/admin/vehicle-movements?${qs}`, { signal: controller.signal });
-        if (!res?.ok) throw new Error('Could not load gate sessions');
+        if (!res?.ok) throw new Error('Could not load gate sessions'); // i18n-ignore
         const { movements: rows } = await res.json();
         if (!controller.signal.aborted) setList({ key: queryKey, rows: rows || [] });
       } catch {

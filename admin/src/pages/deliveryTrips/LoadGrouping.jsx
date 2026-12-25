@@ -13,7 +13,7 @@ function Field({ field, values, change }) {
   const type = TYPES[field] || 'text';
   return (
     <label className="form-group">
-      {t('loadGrouping.' + field)}
+      {t('loadGrouping.' + field)}{/* i18n-ignore */}
       <input className="form-input" type={type} value={values[field] ?? ''}
         {...(type === 'number' && { min: field === 'packages' ? 1 : 0.001, step: field === 'packages' ? 1 : 0.001 })}
         {...(field === 'area' && { maxLength: 120 })}

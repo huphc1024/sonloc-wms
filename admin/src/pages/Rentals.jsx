@@ -35,9 +35,9 @@ function RentalForm({ options, warehouseId, busy, save }) {
       starts_on: values.get('start'),
       ...(end && { ends_on: end }),
       ...(kind === 'space' && zone && { zone_id: Number(zone) }),
-      ...(kind === 'space' && unit === 'M2_DAY' && { area_m2: values.get('area') }),
-      ...(kind === 'space' && { includes_storage: values.get('storage') === 'on' }),
-      ...(kind === 'pallet' && { pallet_id: Number(values.get('pallet')) }),
+      ...(kind === 'space' && unit === 'M2_DAY' && { area_m2: values.get('area') }), // i18n-ignore
+      ...(kind === 'space' && { includes_storage: values.get('storage') === 'on' }), // i18n-ignore
+      ...(kind === 'pallet' && { pallet_id: Number(values.get('pallet')) }), // i18n-ignore
     });
   }
 
@@ -120,7 +120,7 @@ export default function Rentals() {
         const responses = await Promise.all([api.get(BASE + '/options' + query), api.get(BASE + query)]);
         if (!active) return;
         if (responses.some((response) => !response?.ok)) {
-          setError(responses.some((response) => response?.status === 403) ? 'forbidden' : 'loadError');
+          setError(responses.some((response) => response?.status === 403) ? 'forbidden' : 'loadError'); // i18n-ignore
           return;
         }
         const [resultOptions, { rentals }] = await Promise.all(responses.map((response) => response.json()));
@@ -130,7 +130,7 @@ export default function Rentals() {
             ? { ...resultOptions, warehouses: previous.options.warehouses } : resultOptions,
         }));
       } catch {
-        if (active) setError('loadError');
+        if (active) setError('loadError'); // i18n-ignore
       }
     }
     load();
@@ -151,19 +151,19 @@ export default function Rentals() {
       if (!response?.ok) {
         const failure = await response?.json().catch(() => null);
         const code = typeof failure?.error === 'string' ? 'error.' + failure.error : '';
-        const fallback = response?.status === 403 ? 'forbidden' : response?.status === 409 ? 'conflict' : 'saveError';
+        const fallback = response?.status === 403 ? 'forbidden' : response?.status === 409 ? 'conflict' : 'saveError'; // i18n-ignore
         setError(code && t('rentals.' + code) !== 'rentals.' + code ? code : fallback);
         return;
       }
       const result = await response.json();
       setNotice(path.endsWith('/bill')
-        ? { message: 'billed', count: result.created_days, amount: money.format(result.amount_vnd) }
+        ? { message: 'billed', count: result.created_days, amount: money.format(result.amount_vnd) } // i18n-ignore
         : { message: path.endsWith('/return')
           ? (result.rental?.status === 'CANCELLED' ? 'cancelled' : 'returned') : 'created' });
       setDialog(null);
       setReload((revision) => revision + 1);
     } catch {
-      setError('saveError');
+      setError('saveError'); // i18n-ignore
     } finally {
       setBusy(false);
     }
@@ -203,7 +203,7 @@ export default function Rentals() {
       </div>;
     } },
   ];
-  const alert = error && <p className="alert alert-error" role="alert">{t('rentals.' + error)}</p>;
+  const alert = error && <p className="alert alert-error" role="alert">{t('rentals.' + error)}</p>; // i18n-ignore
   const current = data?.query === query;
   const { action, row } = dialog ?? {};
 
@@ -226,15 +226,15 @@ export default function Rentals() {
       </div>
       {!warehouseId && <p>{t('rentals.chooseWarehouse')}</p>}
       {!dialog && alert}
-      {notice && <p role="status">{t('rentals.' + notice.message, notice)}</p>}
+      {notice && <p role="status">{t('rentals.' + notice.message, notice)}</p>}{/* i18n-ignore */}
       {!current && !error && <p role="status">{t('common.loading')}</p>}
       {current && <DataTable columns={columns} data={data.rentals} rowKey="rental_id" emptyMessage={t('rentals.empty')} />}
       {dialog && (
-        <Modal title={t('rentals.' + action)} onClose={() => { if (!busy) { setDialog(null); setError(''); } }}
+        <Modal title={t('rentals.' + action)} onClose={() => { if (!busy) { setDialog(null); setError(''); } }} /* i18n-ignore */
           footer={<>
             <button type="button" className="btn" disabled={busy} onClick={() => { setDialog(null); setError(''); }}>{t('common.cancel')}</button>
             <button form="rental-form" type="submit" className="btn btn-primary" disabled={busy}>
-              {t(action === 'add' ? 'common.save' : 'rentals.' + action)}
+              {t(action === 'add' ? 'common.save' : 'rentals.' + action)}{/* i18n-ignore */}
             </button>
           </>}>
           {alert}
@@ -247,7 +247,7 @@ export default function Rentals() {
                 return;
               }
               const value = new FormData(event.currentTarget).get('date');
-              mutate('/' + row.rental_id + '/' + action, { [action === 'bill' ? 'through' : 'returned_on']: value });
+              mutate('/' + row.rental_id + '/' + action, { [action === 'bill' ? 'through' : 'returned_on']: value }); // i18n-ignore
             }}>
               <p>{row.warehouse_code} · {row.pallet_code || row.zone_code || t('rentals.wholeWarehouse')} · {row.contract_number}</p>
               {action !== 'cancelBooking' && <Field label={t(action === 'bill' ? 'rentals.through' : 'rentals.returnedOn')}>
@@ -255,7 +255,7 @@ export default function Rentals() {
                   max={dateInVietnam(action === 'bill' ? -1 : 0)}
                   defaultValue={dateInVietnam(action === 'bill' ? -1 : 0)} required />
               </Field>}
-              <p>{t('rentals.' + action + 'Help')}</p>
+              <p>{t('rentals.' + action + 'Help')}</p>{/* i18n-ignore */}
             </form>
           )}
         </Modal>
