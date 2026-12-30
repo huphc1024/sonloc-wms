@@ -8,6 +8,8 @@ _db_transaction fixture wraps -- so the app sees the rows and the whole
 lot is rolled back at teardown.
 """
 
+from uuid import uuid4
+
 import bcrypt
 import pytest
 
@@ -239,6 +241,78 @@ def test_inventory_requires_the_feature_grant(client, world):
     r = client.get("/api/portal/inventory", headers=auth)
     assert r.status_code == 403
     assert r.get_json()["feature_key"] == "inventory"
+
+
+def test_reports_scope_and_grant(client, world):
+    world.login(world.a_id, "alpha-reports", features=("reports",))
+    auth = world.token("alpha-reports")
+    for owner, item, order in (
+        (world.a_id, world.a_item, "REPORT-ALPHA"),
+        (world.b_id, world.b_item, "REPORT-BRAVO"),
+    ):
+        so_id = world.order(order, owner, item, status="SHIPPED")
+        world.cur.execute("UPDATE sales_orders SET shipped_at = now() WHERE so_id = %s", (so_id,))
+        world.cur.execute("UPDATE sales_order_lines SET quantity_shipped = 2 WHERE so_id = %s", (so_id,))
+
+    for report in ("movements", "aging"):
+        url = f"/api/portal/reports/{report}"
+        denied = client.get(url, headers=world.a_auth)
+        assert denied.status_code == 403
+        assert denied.get_json()["feature_key"] == "reports"
+        response = client.get(url, headers=auth)
+        assert response.status_code == 200, response.get_json()
+        body = response.get_json()
+        assert body["total"] == 1
+        row, = body["rows"]
+        assert row["sku"] == "ALPHA-SKU-1"
+        if report == "movements":
+            assert (row["kind"], row["quantity"], row["reference"]) == ("SHIPMENT", 2, "REPORT-ALPHA")
+        else:
+            assert row["age_days"] is None
+            assert row["quantity"] == 40
+
+
+def test_customer_order_request_approval(client, world, auth_headers):
+    endpoint = "/api/portal/order-requests"
+    form = {
+        "submission_id": str(uuid4()), "warehouse_id": WAREHOUSE_ID,
+        "ship_address": "123 Warehouse Road", "lines": [{"sku": "ALPHA-SKU-1", "quantity": 2}],
+    }
+    assert client.post(endpoint, json=form, headers=world.b_auth).status_code == 400
+    result = client.post(endpoint, json=form, headers=world.a_auth)
+    assert result.status_code == 201, result.get_json()
+    request_id = result.json["request_id"]
+    replay = client.post(endpoint, json=form, headers=world.a_auth)
+    assert replay.status_code == 200
+    assert replay.json["request_id"] == request_id
+    assert client.get(endpoint, headers=world.b_auth).json["total"] == 0
+
+    admin = "/api/admin/sales-orders/portal-requests"
+    assert client.get(admin, headers=auth_headers).json["requests"][0]["request_id"] == request_id
+    review = f"{admin}/{request_id}/review"
+    approved = client.post(review, json={"action": "approve"}, headers=auth_headers)
+    assert approved.status_code == 200, approved.get_json()
+    assert client.post(review, json={"action": "approve"}, headers=auth_headers).json == approved.json
+    assert client.post(review, json={"action": "reject", "note": "Conflict"}, headers=auth_headers).status_code == 409
+    row, = client.get(endpoint, headers=world.a_auth).json["requests"]
+    assert row["status"] == "approved"
+    assert client.get(f"/api/portal/orders/{row['so_number']}", headers=world.a_auth).status_code == 200
+
+
+def test_reports_include_returns_linked_to_customer_by_parent(client, world):
+    world.login(world.a_id, "alpha-return-report", features=("reports",))
+    auth = world.token("alpha-return-report")
+    parent = world.order("REPORT-PARENT", world.a_id, world.a_item, status="SHIPPED")
+    returned = world.order("REPORT-RETURN", None, world.a_item)
+    world.cur.execute("UPDATE sales_orders SET parent_so_id=%s, order_type='return' WHERE so_id=%s", (parent, returned))
+    world.cur.execute("""
+        INSERT INTO item_receipts (so_id,item_id,quantity_received,bin_id,warehouse_id,received_by,external_id)
+        VALUES (%s,%s,1,%s,%s,'Warehouse Worker',gen_random_uuid())
+    """, (returned, world.a_item, STORAGE_BIN_ID, WAREHOUSE_ID))
+    response = client.get("/api/portal/reports/movements", headers=auth)
+    assert response.status_code == 200, response.json
+    row, = response.json["rows"]
+    assert (row["kind"], row["reference"]) == ("RETURN", "REPORT-RETURN")
 
 
 def test_inventory_page_size_is_capped(client, world):

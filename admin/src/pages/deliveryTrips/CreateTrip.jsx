@@ -192,6 +192,7 @@ export default function CreateTrip({ canSettle, onClose, onCreated, refreshList,
                     ...stops.map((stop) => ({ id: stop.so_id, name: stop.so_number, address: stop.delivery_address,
                       latitude: stop.latitude, longitude: stop.longitude }))]}
                   onMove={(index, delta) => setStops((previous) => moveRoutePoint(previous, index - 1, delta))}
+                  onOptimize={(ids) => setStops((previous) => ids.slice(1).map((id) => previous.find((stop) => stop.so_id === id)))}
                   onPlace={(id, latitude, longitude) => {
                     if (id === 'depot') setDepot({ latitude, longitude });
                     else setStops((previous) => previous.map((stop) => stop.so_id === id

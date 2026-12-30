@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import Modal from '../../components/Modal.jsx';
+import { moveRoutePoint } from '../../components/routePlannerOrder.js';
 import { useLocale } from '../../i18n/locale.jsx';
 import { FareFields } from './CreateTrip.jsx';
 import { printDeliveryPod } from './printPod.js';
@@ -273,6 +274,102 @@ function Settlement({ trip, allowed, disabled, save, setError, policyRate = 0, q
   );
 }
 
+function StopOrderEditor({ stops, disabled, save }) {
+  const { t } = useLocale();
+  const [ordered, setOrdered] = useState(null);
+  const rows = ordered || stops;
+  const changed = rows.some((stop, index) => stop.stop_id !== stops[index]?.stop_id);
+  return (
+    <section className="section trip-detail-section">
+      <h3 className="section-title">{t('routePlanner.stops')}</h3>
+      <ol>
+        {rows.map((stop, index) => (
+          <li key={stop.stop_id}>
+            {stop.so_number}{' '}
+            <button type="button" className="btn btn-sm" disabled={disabled || index === 0}
+              aria-label={t('routePlanner.up', { name: stop.so_number })}
+              onClick={() => setOrdered(moveRoutePoint(rows, index, -1))}>↑</button>{' '}
+            <button type="button" className="btn btn-sm" disabled={disabled || index === rows.length - 1}
+              aria-label={t('routePlanner.down', { name: stop.so_number })}
+              onClick={() => setOrdered(moveRoutePoint(rows, index, 1))}>↓</button>
+          </li>
+        ))}
+      </ol>
+      <button type="button" className="btn" disabled={disabled || !changed} onClick={() => {
+        save('/stop-order', {
+          previous_order: stops.map((stop) => stop.stop_id),
+          stop_order: rows.map((stop) => stop.stop_id),
+        }, () => setOrdered(null));
+      }}>{t('routePlanner.saveOrder')}</button>
+    </section>
+  );
+}
+
+function DriverAssignment({ trip, save, disabled }) {
+  const { t } = useLocale();
+  const [editing, setEditing] = useState(false);
+  const [driver, setDriver] = useState(String(trip.driver_user_id ?? ''));
+  const options = useTripRead(editing ? tripUrl(`/${trip.trip_id}/drivers`) : null);
+  return (
+    <section className="section trip-detail-section">
+      <h3 className="section-title">{t('tripGps.driver')}</h3>
+      <p>{trip.driver_name || '—'}</p>
+      <button className="btn" type="button" aria-expanded={editing} disabled={disabled}
+        onClick={() => setEditing((value) => !value)}>{t('tripGps.assign')}</button>
+      {editing && options?.error && <p role="alert">{t('deliveryTrips.loadFailed')}</p>}
+      {editing && options?.data && (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          save('/driver', { driver_user_id: driver ? Number(driver) : null }, () => setEditing(false));
+        }}>
+          <label className="form-group">{t('tripGps.driver')}
+            <select className="form-input" value={driver} disabled={disabled}
+              onChange={(event) => setDriver(event.target.value)}>
+              <option value="">{t('tripGps.unassigned')}</option>
+              {options.data.drivers.map((row) => <option key={row.user_id} value={row.user_id}>{row.full_name}</option>)}
+            </select>
+          </label>
+          <button type="submit" className="btn btn-primary" disabled={disabled || driver === String(trip.driver_user_id ?? '')}>
+            {t('tripGps.assign')}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function LivePosition({ trip }) {
+  const { t, locale } = useLocale();
+  const [position, setPosition] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer;
+    async function poll() {
+      try {
+        const response = await api.get(tripUrl(`/${trip.trip_id}/location`), { signal: controller.signal });
+        const value = response?.ok ? await response.json() : null;
+        if (!controller.signal.aborted) setPosition(value?.position || null);
+      } catch {
+        if (!controller.signal.aborted) setPosition(null);
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 10000);
+    }
+    poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [trip.trip_id]);
+  return (
+    <section className="section trip-detail-section">
+      <h3 className="section-title">{t('tripGps.location')}</h3>
+      <p>{trip.driver_name}</p>
+      {position ? <p>
+        {stamp(position.updated_at, locale)}{' · '}
+        <a href={`https://www.google.com/maps/search/?api=1&query=${position.latitude},${position.longitude}`}
+          target="_blank" rel="noreferrer">{t('tripGps.map')}</a>
+      </p> : <p>{t('tripGps.waiting')}</p>}
+    </section>
+  );
+}
+
 export default function TripDetail({ tripId, canSettle, onClose, refreshList, requestIds }) {
   const { t } = useLocale();
   const initial = useTripRead(tripUrl(`/${tripId}`));
@@ -301,7 +398,7 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
   function save(path, payload, reset) {
     if (disabled) return;
     write(`/${tripId}${path}`, payload, {
-      requestId: path !== '/dispatch',
+      requestId: path !== '/dispatch' && path !== '/driver',
       onSuccess: async () => {
         reset?.();
         await refreshDetail();
@@ -340,10 +437,17 @@ export default function TripDetail({ tripId, canSettle, onClose, refreshList, re
             <dt className="detail-label">{t('deliveryTrips.progress')}</dt>
             <dd>{t('deliveryTrips.packageProgress', { done: trip.delivered_packages, total: trip.planned_packages })}</dd>
           </dl>
+          {detail.can_dispatch && <DriverAssignment key={trip.driver_user_id ?? 'unassigned'}
+            trip={trip} save={save} disabled={disabled} />}
+          {trip.status === 'dispatched' && trip.driver_user_id && <LivePosition trip={trip} />}
           {detail.can_dispatch && trip.status === 'draft' && (
             <button className="btn btn-primary" type="button" disabled={disabled} onClick={() => save('/dispatch', {})}>
               {t('deliveryTrips.dispatch')}
             </button>
+          )}
+          {detail.can_dispatch && detail.stops.length > 1 && (
+            <StopOrderEditor key={detail.stops.map((stop) => stop.stop_id).join(',')}
+              stops={detail.stops} disabled={disabled} save={save} />
           )}
           {detail.stops.map((stop) => (
             <Stop key={stop.stop_id} trip={trip} stop={stop} disabled={disabled} save={save} setError={setError}

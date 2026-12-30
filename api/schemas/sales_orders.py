@@ -1,7 +1,7 @@
 """Sales order request schemas."""
 
 from decimal import Decimal
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictInt, model_validator
@@ -116,6 +116,18 @@ class CreateSalesOrderRequest(BaseModel):
     # mig 063: free-text upstream-origin label. No allowlist; whatever
     # the connector / operator hands us lands as-is up to 64 chars.
     order_origin: Optional[str] = Field(None, max_length=64)
+
+
+class ReviewPortalOrderRequest(BaseModel):
+    action: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def validate_note(self):
+        self.note = self.note.strip()
+        if "\x00" in self.note or (self.action == "reject" and not self.note):
+            raise ValueError("Rejection requires a note")
+        return self
 
 
 class UpdateSalesOrderRequest(BaseModel):

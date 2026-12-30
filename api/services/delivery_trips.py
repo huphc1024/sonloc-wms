@@ -94,9 +94,14 @@ def _create(db, data, username):
         RETURNING trip_id, trip_number, warehouse_id, status
     """), {**data, "username": username}).mappings().one()
     db.execute(text("""
-        INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages, freight_customer_code)
-        VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages, :freight_customer_code)
-    """), [{**orders[s["so_id"]], **s, "trip_id": trip["trip_id"]} for s in data["stops"]])
+        INSERT INTO delivery_stops (trip_id, so_id, so_number, delivery_address, planned_packages,
+                                    freight_customer_code, route_position)
+        VALUES (:trip_id, :so_id, :so_number, :delivery_address, :planned_packages,
+                :freight_customer_code, :position)
+    """), [
+        {**orders[s["so_id"]], **s, "trip_id": trip["trip_id"], "position": position}
+        for position, s in enumerate(data["stops"], 1)
+    ])
     details = {"so_ids": ids}
     if confirmation:
         details["consolidation"] = {
@@ -134,11 +139,13 @@ def _deliver(db, trip, stop_id, data, username):
         UPDATE delivery_stops SET delivered_packages=delivered_packages+:delivered_packages
         WHERE stop_id=:stop AND trip_id=:trip
     """), args)
-    db.execute(text("""
+    completed = db.execute(text("""
         UPDATE delivery_trips SET status='delivered' WHERE trip_id=:trip AND NOT EXISTS (
             SELECT 1 FROM delivery_stops WHERE trip_id=:trip AND planned_packages>delivered_packages
         )
     """), args)
+    if completed.rowcount:
+        db.execute(text("DELETE FROM delivery_trip_location WHERE trip_id=:trip"), args)
     return {"stop_id": stop_id, "attempt_id": attempt_id, "delivered_packages": qty}
 
 
@@ -205,6 +212,26 @@ def _settle(db, trip, data, username):
     return {"rate_card_id": rate_card_id} if rate_card_id is not None else {}
 
 
+def _reorder(db, trip, data):
+    if trip["status"] != "draft":
+        raise TripError("trip_not_draft")
+    args = {"trip": trip["trip_id"]}
+    current = db.execute(text("""
+        SELECT stop_id FROM delivery_stops WHERE trip_id=:trip ORDER BY route_position NULLS LAST, stop_id
+    """), args).scalars().all()
+    if current != data["previous_order"]:
+        raise TripError("route_order_conflict")
+    ordered = data["stop_order"]
+    if sorted(current) != sorted(ordered):
+        raise TripError("invalid_stop_order", 400)
+    db.execute(text("""
+        UPDATE delivery_stops AS s SET route_position=p.position
+        FROM unnest(CAST(:ordered AS INT[])) WITH ORDINALITY AS p(stop_id, position)
+        WHERE s.trip_id=:trip AND s.stop_id=p.stop_id
+    """), {**args, "ordered": ordered})
+    return {"stop_order": ordered}
+
+
 def apply_action(db, user, action, data, trip_id=None, stop_id=None):
     """Authorize the warehouse before calling. Replays are scoped to actor, endpoint and payload."""
     username = user["username"]
@@ -242,6 +269,8 @@ def apply_action(db, user, action, data, trip_id=None, stop_id=None):
                 UPDATE delivery_trips SET status='dispatched', dispatched_by=:username,
                     dispatched_at=clock_timestamp() WHERE trip_id=:trip
             """), {"trip": trip_id, "username": username})
+        elif action == "reorder":
+            details = _reorder(db, trip, data)
         elif action == "deliver":
             details = _deliver(db, trip, stop_id, data, username)
         elif action == "settle":

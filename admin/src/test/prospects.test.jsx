@@ -5,16 +5,11 @@ import { LocaleProvider } from '../i18n/locale.jsx';
 import { api } from '../api.js';
 
 vi.mock('../api.js', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
-vi.mock('leaflet', () => ({
-  default: {
-    map: () => ({ setView() { return this; }, remove() {}, on() {}, off() {}, panTo() {},
-      getBounds: () => ({ contains: () => true }) }),
-    tileLayer: () => ({ addTo() {}, on() {} }),
-    layerGroup: () => ({ addTo() { return this; }, clearLayers() {} }),
-    divIcon: () => ({}),
-    marker: () => ({ addTo() { return this; }, on() {}, getElement: () => null }),
-    circleMarker: () => ({ addTo() {} }),
-  },
+vi.mock('../components/useGoogleMap.js', () => ({
+  default: () => ({}),
+  fitMap: vi.fn(),
+  mapPoint: vi.fn(),
+  loadMapConfig: async () => ({ provider: 'google' }),
 }));
 
 const row = { id: 1, version: 1, name: 'Alpha Factory', area: 'Bình Dương', address: '',

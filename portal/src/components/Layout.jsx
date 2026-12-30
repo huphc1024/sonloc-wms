@@ -16,6 +16,7 @@ const NAV = [
   { to: '/orders', labelKey: 'chrome.nav.orders', feature: 'orders' }, // i18n-ignore (feature code)
   { to: '/inbound', labelKey: 'chrome.nav.inbound', feature: 'inbound' }, // i18n-ignore (feature code)
   { to: '/invoices', labelKey: 'chrome.nav.invoices', feature: 'invoices' }, // i18n-ignore (feature code)
+  { to: '/reports', labelKey: 'reports.title', feature: 'reports' }, // i18n-ignore (feature code)
 ];
 
 export function PortalLogo() {

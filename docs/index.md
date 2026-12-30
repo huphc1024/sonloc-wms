@@ -62,6 +62,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 
 ## Documentation
 
+- [Tài liệu chức năng TP Flow](functional-spec/README.md) — danh mục tính năng, use case, sơ đồ và ma trận nghiệm thu
 - [API Reference](api-reference.md) -- every endpoint with request/response examples
 - [Customer API](customer-api.md) -- the portal API and customer-bound tokens, with the tenancy rules
 - [Deployment](deployment.md) -- Docker setup, production config, mobile app

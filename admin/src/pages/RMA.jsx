@@ -4,6 +4,7 @@ import DataTable from '../components/DataTable.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import Modal from '../components/Modal.jsx';
+import RmaDiscrepancies from './RmaDiscrepancies.jsx';
 import { useLocale } from '../i18n/locale.jsx';
 import { useAuth } from '../auth.jsx';
 
@@ -11,7 +12,7 @@ import { useAuth } from '../auth.jsx';
 // generic sales-order cancel unwinds allocation/picking, which is wrong for a
 // goods-in return. Re-add this filter once a proper RMA cancel exists, so the
 // dropdown never offers a state nothing can reach.
-const RMA_STATUS_OPTIONS = ['All', 'OPEN', 'PARTIALLY_RECEIVED', 'RECEIVED'];
+const RMA_STATUS_OPTIONS = ['All', 'OPEN', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'];
 
 function newReceiptKey() {
   if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
@@ -239,7 +240,7 @@ export default function RMA() {
     },
   ];
 
-  const receiptClosed = ['RECEIVED', 'CANCELLED'].includes(detail?.status);
+  const receiptClosed = ['RECEIVED', 'CLOSED', 'CANCELLED'].includes(detail?.status);
   const canReceive = !receiptClosed && receiving?.can_receive === true;
   const goodBins = receiving?.good_bins || [];
   const quarantineBins = receiving?.quarantine_bins || [];
@@ -384,7 +385,7 @@ export default function RMA() {
                 <tbody>
                   {lines.map((l) => {
                     const remaining =
-                      (l.quantity_ordered || 0) - (l.quantity_received || 0);
+                      (l.quantity_ordered || 0) - (l.quantity_received || 0) - (l.rma_short_closed_qty || 0);
                     const lineId = l.so_line_id;
                     const draft = lineDrafts[lineId] || {};
                     const lineReceivable = canReceive && remaining > 0;
@@ -465,6 +466,8 @@ export default function RMA() {
               <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{t('rma.noReturnLines')}</p>
             )}
           </section>
+          {lines.length > 0 && <RmaDiscrepancies key={detail.so_id} soId={detail.so_id} lines={lines}
+            onChanged={async () => { await Promise.all([loadDetail(detail.so_id), loadRmas()]); }} />}
           {receipts.length > 0 && (
             <section className="section">
               <div className="section-title">{t('rma.receiptHistory')}</div>

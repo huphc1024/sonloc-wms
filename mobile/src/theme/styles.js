@@ -3,10 +3,8 @@ import { Appearance, Platform, StyleSheet } from 'react-native';
 /**
  * One palette, shared with the two web apps, in light and dark.
  *
- * The values mirror admin/src/App.css and portal/src/App.css: copper
- * accent on neutral stone, and brick red reserved for one meaning --
- * destructive or failed. The app used to use brick as its accent, which
- * made every primary button on the floor look like an error state.
+ * The core tokens mirror admin/src/App.css and portal/src/App.css.
+ * The connection and login screens use the teal from the TP Flow logo.
  *
  * ── Why the theme is read once, at startup ──────────────────
  *
@@ -30,31 +28,31 @@ import { Appearance, Platform, StyleSheet } from 'react-native';
 
 const LIGHT = {
   // Brand
-  accent: '#9C5718',
-  accentHover: '#8F4F18',
+  accent: '#1766B2',
+  accentHover: '#12518F',
   onAccent: '#FFFFFF',
-  accentBg: '#F7EFE6',
+  accentBg: '#EAF3FC',
   copper: '#C4722A',
   cream: '#FCF4E3',
 
   // Surfaces
   background: '#FFFFFF',
-  canvas: '#F6F6F5',
-  cardBg: '#F1F1EF',
-  cardBorder: '#E3E2DF',
-  inputBg: '#F1F1EF',
-  inputBorder: '#CFCDC8',
+  canvas: '#F2F8FD',
+  cardBg: '#EAF3FC',
+  cardBorder: '#D5E0EB',
+  inputBg: '#EAF3FC',
+  inputBorder: '#A7BDD3',
 
   // Text
-  textPrimary: '#1C1B19',
-  textSecondary: '#6E6B66',
-  textMuted: '#6E6B66',
-  textPlaceholder: '#9C9892',
+  textPrimary: '#10243B',
+  textSecondary: '#475B73',
+  textMuted: '#475B73',
+  textPlaceholder: '#6A7E94',
 
   // Status
   success: '#1F6F3C',
   successBg: '#E7F3EB',
-  warning: '#806316',
+  warning: '#775911',
   warningBg: '#FBF3DE',
   danger: '#8E2715',
   dangerBg: '#FAE7E4',
@@ -62,19 +60,16 @@ const LIGHT = {
   infoBg: '#E4EFF6',
 
   // Utility
-  border: '#E3E2DF',
+  border: '#D5E0EB',
   overlay: 'rgba(0, 0, 0, 0.45)',
   grayAccent: '#9C9892',
 };
 
 const DARK = {
-  // A lighter copper than light mode uses, because here it is read
-  // against a dark panel rather than white.
-  accent: '#D6883F',
-  accentHover: '#E09A55',
-  // On a copper fill the label goes dark, not white.
+  accent: '#75B8F4',
+  accentHover: '#9BCDFA',
   onAccent: '#1A1A19',
-  accentBg: '#2A2118',
+  accentBg: '#12283B',
   copper: '#C4722A',
   cream: '#FCF4E3',
 
@@ -125,6 +120,11 @@ export const scheme = detectScheme();
 export const palettes = { light: LIGHT, dark: DARK };
 
 export const colors = palettes[scheme];
+
+export const loginBrandColors = {
+  accent: '#1DCDBD',
+  onAccent: '#10243B',
+};
 
 /**
  * The warehouse floor plan draws in its own blue-grey ramp rather than

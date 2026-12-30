@@ -1,6 +1,7 @@
 """Delivery packages and freight are isolated from WMS quantities and invoices."""
 import csv
 import io
+import json
 import uuid
 
 import pytest
@@ -114,11 +115,15 @@ def test_consolidation_suggests_compatible_load_and_rechecks_at_create(client, d
 
 
 def test_route_preview_preserves_requested_order_and_checks_permissions(client, db, monkeypatch):
-    monkeypatch.setenv("WMS_ROUTE_OSRM_URL", "https://roads.example.test")
+    monkeypatch.setenv("WMS_ROUTING_PROVIDER", "google")
+    monkeypatch.setenv("WMS_GOOGLE_ROUTES_KEY", "test-only")
     calls = []
 
     class RoadsResponse:
         status_code = 200
+
+        def __init__(self, url):
+            self.url = url
 
         def __enter__(self):
             return self
@@ -127,14 +132,21 @@ def test_route_preview_preserves_requested_order_and_checks_permissions(client, 
             return False
 
         def iter_content(self, chunk_size):
-            yield b'{"code":"Ok","routes":[{"geometry":{"type":"LineString","coordinates":' \
-                  b'[[106.7,10.7],[106.75,10.71],[106.9,10.9],[106.8,10.8]]},"distance":12000,"duration":1500}]}'
+            if self.url.endswith(":computeRouteMatrix"):
+                durations = [[0, 80, 10], [80, 0, 15], [10, 15, 0]]
+                yield json.dumps([
+                    {"originIndex": i, "destinationIndex": j, "condition": "ROUTE_EXISTS", "duration": f"{value}s"}
+                    for i, row in enumerate(durations) for j, value in enumerate(row)
+                ]).encode()
+                return
+            yield b'{"routes":[{"polyline":{"geoJsonLinestring":{"type":"LineString","coordinates":' \
+                  b'[[106.7,10.7],[106.75,10.71],[106.9,10.9],[106.8,10.8]]}},"distanceMeters":12000,"duration":"1500s"}]}'
 
     def request_roads(url, **kwargs):
         calls.append((url, kwargs))
-        return RoadsResponse()
+        return RoadsResponse(url)
 
-    monkeypatch.setattr("services.route_preview.requests.get", request_roads)
+    monkeypatch.setattr("services.route_preview.requests.post", request_roads)
     payload = {"points": [[10.7, 106.7], [10.9, 106.9], [10.8, 106.8]]}
     url = BASE + "/warehouses/1/route-preview"
     assert client.post(url, headers=operator(db, warehouse=2), json=payload).status_code == 403
@@ -149,10 +161,54 @@ def test_route_preview_preserves_requested_order_and_checks_permissions(client, 
         assert res.json == {"line": [[10.7, 106.7], [10.71, 106.75], [10.9, 106.9], [10.8, 106.8]],
                             "distance_m": 12000, "duration_s": 1500}
     assert len(calls) == 2
-    assert all(url.endswith("106.700000,10.700000;106.900000,10.900000;106.800000,10.800000")
-               and not kwargs["allow_redirects"] and kwargs["params"]["overview"] == "full" for url, kwargs in calls)
-    monkeypatch.delenv("WMS_ROUTE_OSRM_URL")
+    for endpoint, kwargs in calls:
+        assert endpoint == "https://routes.googleapis.com/directions/v2:computeRoutes"
+        assert not kwargs["allow_redirects"]
+        assert kwargs["headers"]["X-Goog-Api-Key"] == "test-only"
+        waypoints = [kwargs["json"]["origin"], *kwargs["json"]["intermediates"], kwargs["json"]["destination"]]
+        assert [[w["location"]["latLng"][k] for k in ("latitude", "longitude")] for w in waypoints] == payload["points"]
+    assert client.post(url, headers=headers, json={**payload, "optimize": True}).json == {"stop_order": [0, 2, 1]}
+    assert calls[-1][0] == "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix"
+    monkeypatch.setenv("WMS_GOOGLE_MAPS_BROWSER_KEY", "browser-test")
+    assert client.get("/api/admin/maps/config", headers=headers).json == {
+        "provider": "google", "browser_key": "browser-test",
+    }
+    assert client.get("/api/admin/maps/config", headers=operator(db, pages=())).status_code == 403
+    monkeypatch.delenv("WMS_GOOGLE_ROUTES_KEY")
     assert client.post(url, headers=headers, json=payload).json == {"error": "route_not_configured"}
+
+
+def test_draft_order_and_driver_controlled_location(client, db, auth_headers):
+    driver = operator(db, pages=())
+    driver_id = client.get("/api/auth/me", headers=driver).json["user_id"]
+    other = operator(db, pages=())
+    trip_id = client.post(BASE, headers=auth_headers, json=create(order(db), order(db))).json["trip_id"]
+    trip = f"{BASE}/{trip_id}"
+    before = [row["stop_id"] for row in client.get(trip, headers=auth_headers).json["stops"]]
+    body = {"request_id": key(), "previous_order": before, "stop_order": before[::-1]}
+    assert client.post(trip + "/stop-order", headers=auth_headers, json=body).status_code == 200
+    assert [row["stop_id"] for row in client.get(trip, headers=auth_headers).json["stops"]] == before[::-1]
+    assert client.post(trip + "/stop-order", headers=auth_headers,
+                       json={**body, "request_id": key()}).status_code == 409
+    assert client.post(trip + "/driver", headers=auth_headers, json={"driver_user_id": driver_id}).status_code == 200
+    assert client.get(BASE + "/my-gps", headers=driver).json["trips"] == []
+    assert client.post(trip + "/dispatch", headers=auth_headers, json={}).status_code == 200
+    assert client.post(trip + "/stop-order", headers=auth_headers,
+                       json={**body, "request_id": key()}).status_code == 409
+    assert client.get(BASE + "/my-gps", headers=driver).json["trips"][0]["trip_id"] == trip_id
+    mine = f"{BASE}/my-gps/{trip_id}"
+    sharing = {"sharing_id": key()}
+    coords = {"latitude": 10.7, "longitude": 106.6, "accuracy_m": 15}
+    assert client.post(mine, headers=other, json={**sharing, "action": "start"}).status_code == 404
+    assert client.post(mine, headers=driver, json={**sharing, **coords, "action": "update"}).status_code == 409
+    assert client.post(mine, headers=driver, json={**sharing, "action": "start"}).status_code == 200
+    assert client.post(mine, headers=driver, json={**sharing, **coords, "action": "update"}).status_code == 200
+    position = client.get(trip + "/location", headers=auth_headers).json["position"]
+    assert all(position[field] == value for field, value in coords.items())
+    assert client.get(trip + "/location", headers=other).status_code == 403
+    assert client.post(mine, headers=driver, json={**sharing, "action": "stop"}).status_code == 200
+    assert client.get(trip + "/location", headers=auth_headers).json["position"] is None
+    assert client.post(mine, headers=driver, json={**sharing, **coords, "action": "update"}).status_code == 409
 
 
 def test_load_plan_validates_permission_and_version(client, db, app, monkeypatch):

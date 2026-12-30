@@ -56,6 +56,7 @@ from constants import (
     ACTION_RETURN_RECEIVE,
     ACTION_RETURN_VOID,
     RMA_STATUS_PARTIALLY_RECEIVED,
+    RMA_STATUS_CLOSED,
     RMA_STATUS_RECEIVED,
     SO_CANCELLED,
     SO_OPEN,
@@ -349,7 +350,7 @@ def receive_rma(
         raise RmaConflict("Return is not open for receiving")
 
     lines = db.execute(text("""
-        SELECT so_line_id, item_id, quantity_ordered, quantity_received
+        SELECT so_line_id, item_id, quantity_ordered, quantity_received, rma_short_closed_qty
           FROM sales_order_lines WHERE so_id = :sid
            AND (:lid IS NULL OR so_line_id = :lid) AND (:iid IS NULL OR item_id = :iid)
          ORDER BY so_line_id FOR UPDATE
@@ -358,17 +359,14 @@ def receive_rma(
         raise ValueError("Select one matching RMA line by so_line_id")
     line = lines[0]
     total = request.received_qty or request.quantity
-    remaining = line.quantity_ordered - line.quantity_received
+    remaining = line.quantity_ordered - line.quantity_received - line.rma_short_closed_qty
     if total > remaining:
         raise RmaConflict(f"Cannot receive {total}: only {remaining} of {line.quantity_ordered} remain")
     groups = _rma_groups(db, rma.warehouse_id, request)
     db.execute(text("""
         UPDATE sales_order_lines SET quantity_received = quantity_received + :total WHERE so_line_id = :lid
     """), {"total": total, "lid": line.so_line_id})
-    open_lines = db.execute(text("""
-        SELECT 1 FROM sales_order_lines WHERE so_id = :sid AND quantity_received < quantity_ordered LIMIT 1
-    """), {"sid": rma_so_id}).scalar()
-    status = RMA_STATUS_PARTIALLY_RECEIVED if open_lines else RMA_STATUS_RECEIVED
+    status = rma_receipt_status(db, rma_so_id)
     db.execute(text("UPDATE sales_orders SET status = :status WHERE so_id = :sid"),
                {"status": status, "sid": rma_so_id})
     db.execute(text("""
@@ -383,6 +381,17 @@ def receive_rma(
             external_id=key if not ids else str(uuid.uuid4()),
         ))
     return _receipt_result(ids, status)
+
+
+def rma_receipt_status(db, so_id):
+    progress = db.execute(text("""
+        SELECT bool_or(quantity_received + rma_short_closed_qty < quantity_ordered) AS remaining,
+               bool_or(rma_short_closed_qty > 0) AS closed_short
+        FROM sales_order_lines WHERE so_id=:so_id
+    """), {"so_id": so_id}).one()
+    if progress.remaining:
+        return RMA_STATUS_PARTIALLY_RECEIVED
+    return RMA_STATUS_CLOSED if progress.closed_short else RMA_STATUS_RECEIVED
 
 
 def _record_rma_receipt(db, rma, line, dest, quantity, disposition, notes, key, new_status,

@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useLocale } from '../i18n/locale.jsx';
 import PageHeader from '../components/PageHeader.jsx';
+import { useAuth } from '../auth.jsx';
+import AttendancePayroll from './AttendancePayroll.jsx';
 import { attendanceRequest, attendanceTime, useAttendanceRead, vietnamLocal } from './attendanceClient.js';
 import './attendance.css';
 
@@ -18,7 +20,7 @@ function Entries({ entries, onEdit, onHistory }) {
     <div className="attendance-table">
       <table>
         <thead><tr>
-          {['employee', 'shift', 'checkedIn', 'checkedOut', 'worked', 'lateMinutes', 'earlyMinutes'].map(
+          {['employee', 'shift', 'checkedIn', 'checkedOut', 'breakMinutes', 'worked', 'lateMinutes', 'earlyMinutes'].map(
             (key) => <th key={key} scope="col">{t('attendance.' + key)}</th>, // i18n-ignore
           )}
           {onEdit && <th scope="col">{t('attendance.actions')}</th>}
@@ -29,7 +31,7 @@ function Entries({ entries, onEdit, onHistory }) {
             <td>{entry.warehouse_code} · {entry.name}</td>
             <td>{attendanceTime(entry.checked_in, locale)}</td>
             <td>{attendanceTime(entry.checked_out, locale)}</td>
-            <td>{entry.worked_minutes ?? '—'}</td><td>{entry.late_minutes}</td><td>{entry.early_minutes ?? '—'}</td>
+            <td>{entry.break_minutes ?? 0}</td><td>{entry.worked_minutes ?? '—'}</td><td>{entry.late_minutes}</td><td>{entry.early_minutes ?? '—'}</td>
             {onEdit && <td><div className="attendance-actions">
               <button className="btn btn-sm" type="button" onClick={() => onEdit(entry)}>{t('attendance.correct')}</button>
               <button className="btn btn-sm" type="button" onClick={() => onHistory(entry)}>{t('attendance.history')}</button>
@@ -43,12 +45,34 @@ function Entries({ entries, onEdit, onHistory }) {
 
 function MyTime() {
   const { t } = useLocale();
-  const { data, error } = useAttendanceRead('/mine');
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [breakError, setBreakError] = useState('');
+  const { data, error } = useAttendanceRead('/mine', revision);
+  const active = data?.entries.find((entry) => !entry.checked_out);
+
+  async function toggleBreak() {
+    setBusy(true);
+    setBreakError('');
+    try {
+      await attendanceRequest(`/mine/${active.entry_id}/break`, { action: active.on_break ? 'end' : 'start' }); // i18n-ignore
+      setRevision((value) => value + 1);
+    } catch (err) {
+      setBreakError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="card attendance-card">
       <h2 className="card-title">{t('attendance.myTime')}</h2>
       <p>{t('attendance.scanHint')}</p>
       <Notice error={error} loading={!data} />
+      <Notice error={breakError} />
+      {active && <button className="btn" type="button" disabled={busy} onClick={toggleBreak}>
+        {t(active.on_break ? 'attendance.endBreak' : 'attendance.startBreak')}
+      </button>}
       {data && <Entries entries={data.entries} />}
     </section>
   );
@@ -242,7 +266,7 @@ function ShiftDetail({ shift, onCancelled }) {
   );
 }
 
-function Manage() {
+function Manage({ canPayroll }) {
   const { t, locale } = useLocale();
   const [today] = useState(() => vietnamLocal(new Date()).slice(0, 10));
   const [warehouseId, setWarehouseId] = useState('');
@@ -253,6 +277,7 @@ function Manage() {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [showPayroll, setShowPayroll] = useState(false);
   const warehouses = useAttendanceRead('/warehouses');
   const warehouse = warehouses.data?.warehouses.find((item) => String(item.warehouse_id) === warehouseId)
     ?? warehouses.data?.warehouses[0];
@@ -306,6 +331,9 @@ function Manage() {
           <label>{t('attendance.to')}<input className="form-input" type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} /></label>
           <button className="btn btn-primary" type="button" disabled={!warehouse.is_active} onClick={() => setCreating(!creating)}>{t('attendance.newShift')}</button>
           <button className="btn" type="button" disabled={!query || exporting || !!shifts.error} onClick={download}>{t('attendance.export')}</button>
+          {canPayroll && <button className="btn" type="button" aria-expanded={showPayroll} onClick={() => setShowPayroll(!showPayroll)}>
+            {t('attendance.payroll.title')}
+          </button>}
         </div>}
         <Notice error={error || shifts.error} loading={!!query && !shifts.data} />
         {shifts.data && (shifts.data.shifts.length ? <div className="attendance-table"><table>
@@ -320,18 +348,21 @@ function Manage() {
       </section>
       {creating && warehouse && <ShiftForm warehouse={warehouse.warehouse_id} onSaved={saved} onClose={() => setCreating(false)} />}
       {shift && <ShiftDetail key={shift.shift_id} shift={shift} onCancelled={() => setRevision((value) => value + 1)} />}
+      {canPayroll && showPayroll && warehouse && <AttendancePayroll key={warehouse.warehouse_id}
+        warehouse={warehouse.warehouse_id} range={query} today={today} periodStart={from} periodEnd={to} />}
     </Fragment>
   );
 }
 
 export default function Attendance() {
   const { t } = useLocale();
+  const { user } = useAuth();
   const { data, error } = useAttendanceRead('/access');
   return (
     <>
       <PageHeader title={t('nav.attendance')} />
       <Notice error={error || (data && !data.punch && !data.manage ? 'attendance_forbidden' : '')} loading={!data} />
-      {data?.manage && <Manage />}
+      {data?.manage && <Manage canPayroll={user?.role === 'ADMIN'} />}
       {data?.punch && <MyTime />}
     </>
   );

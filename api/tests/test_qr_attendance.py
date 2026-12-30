@@ -76,6 +76,42 @@ def test_attendance_punch_and_retry(client, auth_headers, _db_transaction):
     assert punch(client, worker, token, "out").json["error"] == "attendance_code_expired"
 
 
+def test_break_and_hourly_payroll(client, auth_headers, _db_transaction, monkeypatch):
+    employee, worker = staff(_db_transaction, 1, "attendance")
+    _, supervisor = staff(_db_transaction, 1, "attendance-manage", "attendance")
+    start = datetime.now(VN).replace(second=0, microsecond=0) - timedelta(minutes=10)
+    path = shift(client, auth_headers, start, start + timedelta(hours=8))
+    token = qr(client, auth_headers, path)
+    clock = [start]
+    monkeypatch.setattr("routes.admin.admin_attendance._now", lambda: clock[0])
+    entry = punch(client, worker, token, "in").json["entry"]["entry_id"]
+    breaks = BASE + f"/mine/{entry}/break"
+    assert client.post(breaks, headers=supervisor, json={"action": "start"}).status_code == 404
+    clock[0] += timedelta(hours=2)
+    assert client.post(breaks, headers=worker, json={"action": "start"}).json["on_break"]
+    assert client.post(breaks, headers=worker, json={"action": "start"}).json["on_break"]
+    clock[0] += timedelta(minutes=30)
+    assert not client.post(breaks, headers=worker, json={"action": "end"}).json["on_break"]
+    clock[0] = start + timedelta(hours=8)
+    assert punch(client, worker, token, "out").status_code == 409  # The original QR has expired.
+    _db_transaction.execute(text("UPDATE attendance_codes SET expires_at=:expiry WHERE token=:token"),
+                            {"expiry": clock[0] + timedelta(seconds=30), "token": token})
+    assert punch(client, worker, token, "out").status_code == 200
+    row, = client.get(BASE + "/mine", headers=worker).json["entries"]
+    assert (row["break_minutes"], row["worked_minutes"]) == (30, 450)
+
+    on = start.date().isoformat()
+    query = dict(warehouse_id=1, **{"from": on, "to": on})
+    rates = BASE + "/payroll/rates?warehouse_id=1"
+    rate = {"employee_id": str(employee), "effective_on": on, "hourly_vnd": 40000}
+    assert client.post(rates, headers=supervisor, json=rate).status_code == 403
+    unrated, = client.get(BASE + "/payroll", headers=auth_headers, query_string=query).json["employees"]
+    assert unrated["estimated_vnd"] is None and unrated["unrated_minutes"] == 450
+    assert client.post(rates, headers=auth_headers, json=rate).status_code == 200
+    paid, = client.get(BASE + "/payroll", headers=auth_headers, query_string=query).json["employees"]
+    assert paid["estimated_vnd"] == 300000
+
+
 def test_permissions_and_feature_flag(client, auth_headers, _db_transaction, app, monkeypatch):
     _, supervisor = staff(_db_transaction, 1, "attendance-manage")
     _, worker = staff(_db_transaction, 1, "attendance")

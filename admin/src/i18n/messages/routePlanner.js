@@ -17,9 +17,13 @@ export const en = {
   'routePlanner.ready': 'Calculate the route to see the driving path.',
   'routePlanner.needPoints': 'Set locations for all stops, with at least two points.',
   'routePlanner.driving': 'Calculate road route',
+  'routePlanner.optimize': 'Suggest faster stop order',
+  'routePlanner.saveOrder': 'Save stop order',
   'routePlanner.calculating': 'Calculating route…',
   'routePlanner.metrics': 'Road route · {distance} km · about {minutes} min driving',
   'routePlanner.notConfigured': 'Road routing has not been configured for this tenant.',
+  'routePlanner.tilesUnavailable': 'The map background could not load. You can still enter coordinates and view the stops.',
+  'routePlanner.mapNotConfigured': 'Google Maps is not configured. Contact your administrator.',
   'routePlanner.unavailable': 'Could not calculate a road route. Check the locations and try again.',
 };
 
@@ -42,8 +46,12 @@ export const vi = {
   'routePlanner.ready': 'Bấm Tính đường bộ để xem tuyến xe chạy.',
   'routePlanner.needPoints': 'Cần ít nhất hai điểm và đủ vị trí cho từng điểm dừng.',
   'routePlanner.driving': 'Tính đường bộ',
+  'routePlanner.optimize': 'Gợi ý thứ tự giao nhanh hơn',
+  'routePlanner.saveOrder': 'Lưu thứ tự giao hàng',
   'routePlanner.calculating': 'Đang tính tuyến…',
   'routePlanner.metrics': 'Đường bộ · {distance} km · khoảng {minutes} phút chạy xe',
   'routePlanner.notConfigured': 'Doanh nghiệp chưa cấu hình dịch vụ tính đường bộ.',
+  'routePlanner.tilesUnavailable': 'Không tải được nền bản đồ. Bạn vẫn có thể nhập tọa độ và xem các điểm dừng.',
+  'routePlanner.mapNotConfigured': 'Google Maps chưa được cấu hình. Liên hệ quản trị viên.',
   'routePlanner.unavailable': 'Chưa tính được đường bộ. Kiểm tra vị trí các điểm rồi thử lại.',
 };

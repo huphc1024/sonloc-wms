@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import DataTable from '../components/DataTable.jsx';
 import Pagination from '../components/Pagination.jsx';
 import StatusTag from '../components/StatusTag.jsx';
@@ -34,6 +34,7 @@ export default function Orders() {
     <div className="page">
       <div className="page-head">
         <h1>{t('orders.list.title')}</h1>
+        <Link className="btn" to="/order-requests">{t('orderRequests.title')}</Link>
       </div>
       {list.error && <div className="alert alert-danger" role="alert">{list.error}</div>}
       <div className="card">

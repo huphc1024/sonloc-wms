@@ -22,4 +22,9 @@
 | Thuê khu đã bao gồm lưu pallet | Tính phí thuê khu. Không cộng phí lưu pallet của cùng khách và khu trong ngày được bao phủ. |
 | Hai hợp đồng cùng khách | Hóa đơn chỉ lấy các dòng thuê của đúng hợp đồng. |
 
-Bản đầu tính theo ngày. Khoản thuê tháng cố định, tiền cọc, bồi thường hư mất và giá bậc thang cần chính sách riêng.
+## Biểu giá và giao dịch bổ sung
+
+- **Giá tháng dương lịch.** Lập phí theo số ngày sử dụng trong tháng, chia theo số ngày thực tế của tháng đó. Thuê trọn tháng cho ra đúng đơn giá tháng, kể cả khi chốt phí nhiều lần.
+- **Giá theo bậc ngày thuê.** Mỗi bậc có ngày bắt đầu và đơn giá. Đơn giá mới áp dụng từ mốc đó về sau trong kỳ thuê. Ví dụ, 10.000 đ/ngày và bậc 8.000 đ từ ngày thứ ba cho tổng 36.000 đ trong bốn ngày.
+- **Tiền cọc.** Ghi mức đã thỏa thuận khi tạo lần thuê, rồi ghi nhận thu hoặc hoàn theo chứng từ. Thu và hoàn cọc theo dõi trong sổ giao dịch. Số đang giữ không vượt mức thỏa thuận.
+- **Hư hỏng hoặc mất.** Kế toán ghi số tiền và lý do hoặc số chứng từ. Khoản bồi thường vào bảng kê của đúng hợp đồng, tiền cọc đang giữ được theo dõi riêng. Cần migration 113.

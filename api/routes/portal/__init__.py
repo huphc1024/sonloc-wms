@@ -57,5 +57,7 @@ from routes.portal.portal_auth import portal_auth_bp  # noqa: E402,F401
 from routes.portal import (  # noqa: E402,F401
     portal_billing,
     portal_inventory,
+    portal_order_requests,
     portal_orders,
+    portal_reports,
 )

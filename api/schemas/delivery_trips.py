@@ -87,6 +87,12 @@ class CreateTrip(Freight):
     consolidation: Consolidation | None = None
 
 
+class StopOrder(Input):
+    request_id: str = Field(min_length=1, max_length=128)
+    previous_order: list[Positive] = Field(min_length=1)
+    stop_order: list[Positive] = Field(min_length=1)
+
+
 class Delivery(Input):
     request_id: str = Field(min_length=1, max_length=128)
     delivered_packages: int = Field(strict=True, ge=0, le=2**31 - 1)

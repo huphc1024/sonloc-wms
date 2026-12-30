@@ -1,0 +1,31 @@
+export const en = {
+  'driverGps.title': 'Driver location',
+  'driverGps.subtitle': 'Share your position during a trip',
+  'driverGps.back': 'Go back',
+  'driverGps.instructions': 'Dispatch can see your location while sharing is on. Keep this screen open.',
+  'driverGps.secureBrowser': 'Open the employee portal in an HTTPS browser to share your location.',
+  'driverGps.empty': 'You have no dispatched trips.',
+  'driverGps.start': 'Share location',
+  'driverGps.stop': 'Stop sharing',
+  'driverGps.requesting': 'Waiting for a position…',
+  'driverGps.sharing': 'Sharing your location with dispatch.',
+  'driverGps.stopped': 'Location sharing stopped.',
+  'driverGps.loadFailed': 'Could not load your trips.',
+  'driverGps.failed': 'Could not send your position. Check location access and your connection.',
+};
+
+export const vi = {
+  'driverGps.title': 'Vị trí tài xế',
+  'driverGps.subtitle': 'Chia sẻ vị trí khi giao hàng',
+  'driverGps.back': 'Quay lại',
+  'driverGps.instructions': 'Điều vận xem được vị trí khi bạn bật chia sẻ. Giữ màn hình này mở.',
+  'driverGps.secureBrowser': 'Mở cổng nhân viên bằng trình duyệt qua HTTPS để chia sẻ vị trí.',
+  'driverGps.empty': 'Bạn chưa có chuyến đang giao.',
+  'driverGps.start': 'Chia sẻ vị trí',
+  'driverGps.stop': 'Dừng chia sẻ',
+  'driverGps.requesting': 'Đang chờ lấy vị trí…',
+  'driverGps.sharing': 'Đang chia sẻ vị trí với điều vận.',
+  'driverGps.stopped': 'Đã dừng chia sẻ vị trí.',
+  'driverGps.loadFailed': 'Không tải được danh sách chuyến.',
+  'driverGps.failed': 'Không gửi được vị trí. Kiểm tra quyền vị trí và kết nối mạng.',
+};

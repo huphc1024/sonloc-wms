@@ -1,14 +1,36 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Modal, Pressable } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, Modal, Pressable, ScrollView } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../auth/AuthContext';
 import client, { getStoredApiUrl, setApiUrl, hasStoredApiUrl } from '../api/client';
-import { colors, fonts, radii } from '../theme/styles';
+import { colors, fonts, loginBrandColors, radii, scheme } from '../theme/styles';
 import { BRAND_SHORT, BRAND_TAGLINE } from '../brand';
 import { useLocale } from '../i18n/locale.js';
 import LanguageToggle from '../components/LanguageToggle';
 
 const LOGIN_RENDERED = '__sonloc_login_rendered__';
+
+function LoginLayout({ children }) {
+  return (
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.select({ ios: 'padding', android: 'height' })} // i18n-ignore
+    >
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <View style={styles.card}>
+          <View style={styles.logoSection}>
+            <View style={styles.brand}>
+              <Text style={styles.logoText}>{BRAND_SHORT}</Text>
+              <Text style={styles.logoSubtext}>{BRAND_TAGLINE}</Text>
+            </View>
+            <LanguageToggle activeColors={loginBrandColors} />
+          </View>
+          <View style={styles.form}>{children}</View>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
 
 export default function LoginScreen() {
   const { login } = useAuth();
@@ -133,99 +155,76 @@ export default function LoginScreen() {
 
   if (needsSetup) {
     return (
-      <KeyboardAvoidingView
-        style={styles.screen}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'} // i18n-ignore
-      >
-        <View style={styles.container}>
-          <View style={styles.logoSection}>
-            <Text style={styles.logoText}>{BRAND_SHORT}</Text>
-            <Text style={styles.logoSubtext}>{BRAND_TAGLINE}</Text>
-            <LanguageToggle style={{ marginTop: 12, alignSelf: 'center' }} />
-          </View>
-
-          <View style={styles.form}>
-            <Text style={styles.setupLabel}>{t('auth.serverUrl')}</Text>
-            <TextInput
-              style={styles.input}
-              value={connectUrl}
-              onChangeText={(v) => { setConnectUrl(v); setConnectError(''); }}
-              placeholder="http://192.168.1.100:5000"
-              placeholderTextColor={colors.textPlaceholder}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="done"
-              onSubmitEditing={handleConnect}
-              autoFocus
-            />
-
-            <TouchableOpacity
-              style={[styles.loginButton, connecting && styles.loginButtonDisabled]}
-              onPress={handleConnect}
-              disabled={connecting}
-            >
-              <Text style={styles.loginButtonText}>
-                {connecting ? t('auth.connecting') : t('auth.connect')}
-              </Text>
-            </TouchableOpacity>
-
-            {connectError ? <Text style={styles.error}>{connectError}</Text> : null}
-          </View>
-        </View>
-      </KeyboardAvoidingView>
+      <LoginLayout>
+        <Text style={styles.fieldLabel}>{t('auth.serverUrl')}</Text>
+        <TextInput
+          style={styles.input}
+          accessibilityLabel={t('auth.serverUrl')}
+          value={connectUrl}
+          onChangeText={(v) => { setConnectUrl(v); setConnectError(''); }}
+          placeholder="http://192.168.1.100:5000"
+          placeholderTextColor={colors.textPlaceholder}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          returnKeyType="done"
+          onSubmitEditing={handleConnect}
+        />
+        <TouchableOpacity
+          style={[styles.loginButton, connecting && styles.loginButtonDisabled]}
+          onPress={handleConnect}
+          disabled={connecting}
+        >
+          <Text style={styles.loginButtonText}>{connecting ? t('auth.connecting') : t('auth.connect')}</Text>
+        </TouchableOpacity>
+        {connectError ? <Text style={styles.error}>{connectError}</Text> : null}
+      </LoginLayout>
     );
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'} // i18n-ignore
-    >
-      <View style={styles.container}>
-        <View style={styles.logoSection}>
-          <Text style={styles.logoText}>{BRAND_SHORT}</Text>
-          <Text style={styles.logoSubtext}>{BRAND_TAGLINE}</Text>
-          <LanguageToggle style={{ marginTop: 12, alignSelf: 'center' }} />
-        </View>
-
-        <View style={styles.form}>
+    <>
+      <LoginLayout>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>{t('auth.username')}</Text>
           <TextInput
             style={styles.input}
-            placeholder={t('auth.username')}
-            placeholderTextColor={colors.textPlaceholder}
+            accessibilityLabel={t('auth.username')}
             value={username}
             onChangeText={setUsername}
             autoCapitalize="none"
             autoCorrect={false}
+            autoComplete="username"
           />
+        </View>
+        <View style={styles.field}>
+          <Text style={styles.fieldLabel}>{t('auth.password')}</Text>
           <TextInput
             style={styles.input}
-            placeholder={t('auth.password')}
-            placeholderTextColor={colors.textPlaceholder}
+            accessibilityLabel={t('auth.password')}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
+            autoComplete="current-password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
           />
-
-          <TouchableOpacity
-            style={[styles.loginButton, loading && styles.loginButtonDisabled]}
-            onPress={handleLogin}
-            disabled={loading}
-          >
-            <Text style={styles.loginButtonText}>{loading ? t('auth.loggingIn') : t('auth.login')}</Text>
-          </TouchableOpacity>
-
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-
-          <TouchableOpacity style={styles.serverInfo} onPress={openServerModal}>
-            <Text style={styles.version}>v1.9.0</Text>
-            {serverDisplay ? (
-              <Text style={styles.serverUrlText} numberOfLines={1}>{serverDisplay}</Text>
-            ) : null}
-          </TouchableOpacity>
         </View>
-      </View>
+        <TouchableOpacity
+          style={[styles.loginButton, loading && styles.loginButtonDisabled]}
+          onPress={handleLogin}
+          disabled={loading}
+        >
+          <Text style={styles.loginButtonText}>{loading ? t('auth.loggingIn') : t('auth.login')}</Text>
+        </TouchableOpacity>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <TouchableOpacity style={styles.serverInfo} onPress={openServerModal}>
+          <Text style={styles.version}>v1.9.0</Text>
+          {serverDisplay ? (
+            <Text style={styles.serverUrlText} numberOfLines={1}>{serverDisplay}</Text>
+          ) : null}
+        </TouchableOpacity>
+      </LoginLayout>
 
       {/* Server URL modal */}
       <Modal visible={showServerModal} transparent animationType="fade">
@@ -262,40 +261,57 @@ export default function LoginScreen() {
         </Pressable>
       </Modal>
 
-    </KeyboardAvoidingView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.canvas,
   },
   container: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 32,
+    alignItems: 'center',
+    padding: 16,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 440,
+    padding: 22,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.cardBorder,
+    borderRadius: radii.card,
   },
   logoSection: {
-    alignItems: 'center',
-    marginBottom: 48,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    marginBottom: 24,
+  },
+  brand: {
+    flex: 1,
   },
   logoText: {
     fontFamily: fonts.mono,
     fontSize: 30,
     fontWeight: '700',
-    color: colors.accent,
+    color: scheme === 'dark' ? loginBrandColors.accent : loginBrandColors.onAccent,
     letterSpacing: 2,
   },
   logoSubtext: {
     fontFamily: fonts.mono,
     fontSize: 11,
     color: colors.textMuted,
-    textAlign: 'center',
     marginTop: 4,
   },
   form: {
     gap: 12,
+  },
+  field: {
+    gap: 6,
   },
   input: {
     borderWidth: 1,
@@ -309,7 +325,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   loginButton: {
-    backgroundColor: colors.accent,
+    backgroundColor: loginBrandColors.accent,
     borderRadius: radii.button,
     paddingVertical: 14,
     alignItems: 'center',
@@ -320,25 +336,22 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   loginButtonText: {
-    color: colors.cream,
+    color: loginBrandColors.onAccent,
     fontFamily: fonts.mono,
     fontSize: 14,
     fontWeight: '700',
     letterSpacing: 1,
   },
   error: {
-    color: colors.accent,
+    color: colors.danger,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 8,
   },
-  setupLabel: {
-    fontFamily: fonts.mono,
-    fontSize: 11,
+  fieldLabel: {
+    fontSize: 13,
     fontWeight: '600',
-    color: colors.textMuted,
-    letterSpacing: 0.5,
-    marginBottom: 4,
+    color: colors.textPrimary,
   },
   serverInfo: {
     alignItems: 'center',
@@ -395,7 +408,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   modalErrorText: {
-    color: colors.accent,
+    color: colors.danger,
     fontSize: 12,
     marginBottom: 12,
   },
@@ -405,7 +418,7 @@ const styles = StyleSheet.create({
   },
   modalSaveBtn: {
     flex: 1,
-    backgroundColor: colors.accent,
+    backgroundColor: loginBrandColors.accent,
     borderRadius: radii.button,
     paddingVertical: 12,
     alignItems: 'center',
@@ -414,7 +427,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.mono,
     fontSize: 13,
     fontWeight: '700',
-    color: colors.cream,
+    color: loginBrandColors.onAccent,
     letterSpacing: 0.5,
   },
   modalCancelBtn: {

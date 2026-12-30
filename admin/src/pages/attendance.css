@@ -21,6 +21,20 @@
 .attendance-scan .btn { min-height: 44px; }
 .attendance-scan a { display: inline-block; margin-top: 20px; }
 .attendance-card { margin-bottom: 16px; }
+.attendance-payroll { border-top: 3px solid var(--primary, #1766b2); }
+.attendance-payroll-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.attendance-payroll-heading p { margin: 6px 0 12px; max-width: 75ch; color: var(--muted, #667085); }
+.attendance-payroll-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.attendance-payroll-closed-badge { padding: 5px 9px; border-radius: 999px; color: var(--success, #16794b); background: color-mix(in srgb, var(--success, #16794b) 12%, transparent); font-size: .875rem; font-weight: 700; }
+.attendance-payroll-closure { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0; padding: 12px 14px; border: 1px solid var(--success, #16794b); border-radius: 8px; background: color-mix(in srgb, var(--success, #16794b) 7%, transparent); font-variant-numeric: tabular-nums; }
+.attendance-payroll-close-hint { margin: 8px 0 0; color: var(--muted, #667085); font-size: .9rem; }
+.attendance-payroll-total-row td:last-child { color: var(--primary, #1766b2); font-weight: 700; }
+.attendance-payroll-tools { display: grid; gap: 10px; margin-top: 16px; }
+.attendance-payroll-tools details { overflow: hidden; border: 1px solid var(--border, #ccd7e2); border-radius: 8px; }
+.attendance-payroll-tools summary { padding: 11px 14px; cursor: pointer; font-weight: 600; }
+.attendance-payroll-tools details[open] summary { border-bottom: 1px solid var(--border, #ccd7e2); background: var(--surface-muted, #f6f8fa); }
+.attendance-payroll-tools .attendance-fields { padding: 12px 14px 0; }
+.attendance-payroll-tools .attendance-table { margin: 0 14px 14px; }
 .attendance-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
 .attendance-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 12px; }
 .attendance-fields label { display: grid; gap: 4px; min-width: 0; }
@@ -43,3 +57,7 @@
 }
 
 .attendance-qr svg { display: block; max-width: 100%; height: auto; }
+
+@media (max-width: 640px) {
+  .attendance-payroll-heading { flex-direction: column; gap: 8px; }
+}

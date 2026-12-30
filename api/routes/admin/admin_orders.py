@@ -63,6 +63,7 @@ from schemas.sales_orders import (
     MarkSalesOrdersPrintedRequest,
     PartialFulfillRequest,
     RevertSalesOrderStatusRequest,
+    ReviewPortalOrderRequest,
     UpdateSalesOrderAddressRequest,
     UpdateLineAllocationRequest,
     UpdateSalesOrderLineRequest,
@@ -1178,7 +1179,8 @@ def get_sales_order(so_id):
     lines = g.db.execute(
         text("""
             SELECT sol.so_line_id, sol.line_number, sol.item_id, i.sku, i.item_name, i.upc,
-                   sol.quantity_ordered, sol.quantity_allocated, sol.quantity_picked, sol.quantity_packed, sol.quantity_shipped, sol.quantity_received, sol.status
+                   sol.quantity_ordered, sol.quantity_allocated, sol.quantity_picked, sol.quantity_packed,
+                   sol.quantity_shipped, sol.quantity_received, sol.rma_short_closed_qty, sol.status
             FROM sales_order_lines sol JOIN items i ON i.item_id = sol.item_id
             WHERE sol.so_id = :sid ORDER BY sol.line_number
         """),
@@ -1281,6 +1283,7 @@ def get_sales_order(so_id):
              "quantity_ordered": l.quantity_ordered, "quantity_allocated": l.quantity_allocated,
              "quantity_picked": l.quantity_picked, "quantity_packed": l.quantity_packed,
              "quantity_shipped": l.quantity_shipped, "quantity_received": l.quantity_received,
+             **({"rma_short_closed_qty": l.rma_short_closed_qty} if so.order_type == ORDER_TYPE_RETURN else {}),
              "status": l.status}
             for l in lines
         ],
@@ -1610,6 +1613,19 @@ def list_sales_order_customers():
 @validate_body(CreateSalesOrderRequest)
 @with_db
 def create_sales_order(validated):
+    result = _insert_sales_order(validated)
+    if not isinstance(result, int):
+        return result
+    g.db.commit()
+
+    # Re-fetch to return (save/restore g.db since get_sales_order has @with_db)
+    outer_db = g.db
+    response = get_sales_order(result)
+    g.db = outer_db
+    return response
+
+
+def _insert_sales_order(validated):
     data = validated.model_dump()
 
     dup = g.db.execute(text("SELECT 1 FROM sales_orders WHERE so_number = :sn"), {"sn": data["so_number"]}).fetchone()
@@ -1752,13 +1768,78 @@ def create_sales_order(validated):
                 {"alloc": allocated_for_line, "sid": so_line_id},
             )
 
-    g.db.commit()
+    return so_id
 
-    # Re-fetch to return (save/restore g.db since get_sales_order has @with_db)
-    outer_db = g.db
-    response = get_sales_order(so_id)
-    g.db = outer_db
-    return response
+
+@admin_bp.get("/sales-orders/portal-requests")
+@require_auth
+@require_admin_or_page_permission("sales-orders")
+@with_db
+def list_portal_order_requests():
+    scope, params = warehouse_scope_clause("r.warehouse_id")
+    rows = g.db.execute(text(f"""
+        SELECT r.request_id, r.ship_address, r.memo, r.lines, r.created_at,
+               c.customer_name, w.warehouse_code
+        FROM portal_order_requests r
+        JOIN customers c ON c.canonical_id=r.customer_id
+        JOIN warehouses w USING (warehouse_id)
+        WHERE r.status='pending' {scope}
+        ORDER BY r.request_id LIMIT 50
+    """), params).mappings()
+    return jsonify(requests=[{**row, "created_at": row["created_at"].isoformat()} for row in rows])
+
+
+@admin_bp.post("/sales-orders/portal-requests/<int:request_id>/review")
+@require_auth
+@require_admin_or_page_permission("sales-orders")
+@validate_body(ReviewPortalOrderRequest)
+@with_db
+def review_portal_order_request(request_id, validated):
+    scope, params = warehouse_scope_clause("r.warehouse_id")
+    row = g.db.execute(text(f"""
+        SELECT r.* FROM portal_order_requests r
+        WHERE r.request_id=:request_id {scope} FOR UPDATE
+    """), {**params, "request_id": request_id}).mappings().first()
+    if not row:
+        return jsonify(error="order_request_not_found"), 404
+    status = "approved" if validated.action == "approve" else "rejected"
+    if row["status"] == status and row["review_note"] == validated.note:
+        return jsonify(status=status, so_id=row["so_id"])
+    if row["status"] != "pending":
+        return jsonify(error="order_request_already_reviewed"), 409
+    so_id = None
+    if status == "approved":
+        active = g.db.execute(text("""
+            SELECT 1 FROM warehouses WHERE warehouse_id=:warehouse AND is_active FOR SHARE
+        """), {"warehouse": row["warehouse_id"]}).scalar()
+        if not active:
+            return jsonify(error="order_request_warehouse_unavailable"), 409
+        lines = sorted(row["lines"], key=lambda line: line["item_id"])
+        active_items = g.db.execute(text("""
+            SELECT item_id FROM items WHERE item_id=ANY(:ids) AND is_active ORDER BY item_id FOR SHARE
+        """), {"ids": [line["item_id"] for line in lines]}).scalars().all()
+        if len(active_items) != len(lines):
+            return jsonify(error="order_request_unknown_sku"), 409
+        number = g.db.execute(text("SELECT nextval('portal_order_seq')")).scalar_one()
+        order = CreateSalesOrderRequest(
+            so_number=f"PORTAL-{number:09d}", warehouse_id=row["warehouse_id"],
+            customer_ref=row["customer_id"], ship_address=row["ship_address"],
+            memo=row["memo"], order_origin="PORTAL",
+            lines=[{"item_id": line["item_id"], "quantity_ordered": line["quantity"], "line_number": index}
+                   for index, line in enumerate(lines, 1)],
+        )
+        so_id = _insert_sales_order(order)
+        if not isinstance(so_id, int):
+            return so_id
+
+    g.db.execute(text("""
+        UPDATE portal_order_requests SET status=:status, reviewed_at=now(), review_note=:note, so_id=:so_id
+        WHERE request_id=:request_id
+    """), {"status": status, "note": validated.note, "so_id": so_id, "request_id": request_id})
+    write_audit_log(g.db, "PORTAL_ORDER_REQUEST_REVIEW", "PORTAL_ORDER_REQUEST", request_id,
+                    g.current_user["username"], row["warehouse_id"], {"status": status, "so_id": so_id})
+    g.db.commit()
+    return jsonify(status=status, so_id=so_id)
 
 
 @admin_bp.route("/sales-orders/<int:so_id>", methods=["PUT"])

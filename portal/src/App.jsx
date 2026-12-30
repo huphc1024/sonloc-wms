@@ -12,6 +12,8 @@ import OrderDetail from './pages/OrderDetail.jsx';
 import Inbound from './pages/Inbound.jsx';
 import Invoices from './pages/Invoices.jsx';
 import InvoiceDetail from './pages/InvoiceDetail.jsx';
+import Reports from './pages/Reports.jsx';
+import OrderRequests from './pages/OrderRequests.jsx';
 
 function ProtectedRoute({ children }) {
   const { account, loading } = useAuth();
@@ -115,6 +117,16 @@ export default function App() {
             </FeatureRoute>
           )}
         />
+        <Route path="/order-requests" element={(
+          <FeatureRoute feature="orders">
+            <ErrorBoundary fallbackMessage={t('orderRequests.error')}><OrderRequests /></ErrorBoundary>
+          </FeatureRoute>
+        )} />
+        <Route path="/reports" element={(
+          <FeatureRoute feature="reports">
+            <ErrorBoundary fallbackMessage={t('reports.loadFailed')}><Reports /></ErrorBoundary>
+          </FeatureRoute>
+        )} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

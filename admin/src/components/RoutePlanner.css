@@ -43,7 +43,21 @@
 .route-planner-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
 .route-planner-view p { margin: 6px 0 0; color: var(--text-secondary); }
 .prospects-panel .route-prospect-add { margin-top: 4px; }
+.prospects-workspace.prospects-workspace--planning { grid-template-columns: minmax(0, 1fr); }
+.prospects-workspace.prospects-workspace--planning .route-planner {
+  grid-template-columns: minmax(0, 1fr);
+}
+.prospects-workspace.prospects-workspace--planning .route-planner-view { order: -1; }
+.prospects-workspace.prospects-workspace--planning .route-planner-map { height: clamp(380px, 65vh, 760px); }
+.prospects-workspace.prospects-workspace--planning .route-planner-list ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 16px;
+  max-height: none;
+}
 @media (max-width: 680px) {
   .route-planner { grid-template-columns: minmax(0, 1fr); }
   .route-planner-map { height: 260px; }
+  .prospects-workspace.prospects-workspace--planning .route-planner { padding: 8px; }
+  .prospects-workspace.prospects-workspace--planning .route-planner-map { height: clamp(320px, 58vh, 520px); }
 }

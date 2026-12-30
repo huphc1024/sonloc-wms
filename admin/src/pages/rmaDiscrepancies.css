@@ -1,0 +1,40 @@
+.rma-discrepancies-body {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.rma-discrepancies-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.rma-discrepancies-card fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rma-discrepancies-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+
+.rma-discrepancies-card .form-group { min-width: 0; margin-bottom: 12px; }
+.rma-discrepancies-card p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.rma-discrepancies-card p + .form-group { margin-top: 12px; }
+
+.rma-discrepancies-heading,
+.rma-discrepancies-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.rma-discrepancies-heading { justify-content: space-between; }

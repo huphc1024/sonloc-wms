@@ -1,12 +1,14 @@
-"""Exclusive space and physical pallet rentals with contractual daily billing."""
+"""Exclusive space and physical pallet rentals with contractual billing."""
 
+import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from flask import g, jsonify, request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import text
 
 from middleware.auth_middleware import check_warehouse_access, require_admin_or_page_permission, require_auth, warehouse_scope_clause
@@ -17,7 +19,9 @@ PREFIX = "/billing/rentals"
 LIMIT_VND = 999_999_999_999
 LEASE_SQL = """
     SELECT r.*, w.warehouse_code, z.zone_code, p.pallet_code,
-           cc.contract_number, c.customer_name
+           cc.contract_number, cc.customer_id, c.customer_name,
+           (SELECT coalesce(sum(CASE tx.kind WHEN 'collect' THEN tx.amount_vnd WHEN 'refund' THEN -tx.amount_vnd END),0)
+            FROM billing_rental_transactions tx WHERE tx.rental_id=r.rental_id) AS deposit_balance_vnd
     FROM billing_rentals r
     JOIN warehouses w USING (warehouse_id)
     JOIN customer_contracts cc ON cc.contract_id=r.contract_id
@@ -25,6 +29,11 @@ LEASE_SQL = """
     LEFT JOIN zones z ON z.zone_id=r.zone_id
     LEFT JOIN pallets p ON p.pallet_id=r.pallet_id
 """
+
+
+class RentalTier(BaseModel, extra="forbid"):
+    from_day: int = Field(strict=True, ge=2, le=3660)
+    unit_price_vnd: int = Field(strict=True, gt=0, le=LIMIT_VND)
 
 
 class RentalInput(BaseModel):
@@ -40,6 +49,24 @@ class RentalInput(BaseModel):
     area_m2: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
     unit_price_vnd: int = Field(strict=True, gt=0, le=LIMIT_VND)
     includes_storage: bool = Field(False, strict=True)
+    pricing_mode: Literal["daily", "monthly", "tiered"] = "daily"
+    price_tiers: list[RentalTier] = Field(default_factory=list, max_length=20)
+    deposit_due_vnd: int = Field(default=0, strict=True, ge=0, le=LIMIT_VND)
+
+    @model_validator(mode="after")
+    def validate_pricing(self):
+        days = [tier.from_day for tier in self.price_tiers]
+        if ((self.pricing_mode == "tiered") != bool(days) or days != sorted(set(days))
+                or (self.pricing_mode == "monthly" and self.area_m2 is not None)):
+            raise ValueError("Invalid rental pricing")
+        return self
+
+
+class RentalTransaction(BaseModel, extra="forbid"):
+    request_id: UUID
+    kind: Literal["collect", "refund", "damage"]
+    amount_vnd: int = Field(strict=True, gt=0, le=LIMIT_VND)
+    note: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
 
 
 class ReturnInput(BaseModel, extra="forbid"):
@@ -85,6 +112,7 @@ def _serialize(row, today):
         "rental_id", "kind", "warehouse_id", "warehouse_code", "zone_id", "zone_code", "pallet_id",
         "pallet_code", "contract_id", "contract_number", "customer_name", "unit", "area_m2",
         "unit_price_vnd", "includes_storage",
+        "pricing_mode", "price_tiers", "deposit_due_vnd",
     )}
     for field in ("starts_on", "ends_on", "returned_on"):
         result[field] = row[field].isoformat() if row[field] is not None else None
@@ -98,7 +126,7 @@ def _serialize(row, today):
         status = "ENDED"
     else:
         status = "ACTIVE"
-    return {**result, "status": status}
+    return {**result, "status": status, "deposit_balance_vnd": int(row["deposit_balance_vnd"])}
 
 
 @admin_bp.get(PREFIX + "/options")
@@ -216,14 +244,18 @@ def create_rental():
     if overlap:
         return _error("rental_overlap", 409)
 
-    daily = (fields.unit_price_vnd * (fields.area_m2 or Decimal(1))).quantize(Decimal(1), rounding=ROUND_HALF_UP)
-    if daily < 1 or daily > LIMIT_VND:
-        return _error("rental_amount_out_of_range")
+    for rate in [fields.unit_price_vnd, *(tier.unit_price_vnd for tier in fields.price_tiers)]:
+        daily = (rate * (fields.area_m2 or Decimal(1))).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        if daily < 1 or daily > LIMIT_VND:
+            return _error("rental_amount_out_of_range")
+    params["price_tiers"] = json.dumps(params["price_tiers"])
     rental_id = g.db.execute(text("""
         INSERT INTO billing_rentals (kind, warehouse_id, zone_id, pallet_id, contract_id,
-            starts_on, ends_on, unit, area_m2, unit_price_vnd, includes_storage, created_by)
+            starts_on, ends_on, unit, area_m2, unit_price_vnd, includes_storage, created_by,
+            pricing_mode, price_tiers, deposit_due_vnd)
         VALUES (:kind, :warehouse_id, :zone_id, :pallet_id, :contract_id, :starts_on, :ends_on, :unit,
-                :area_m2, :unit_price_vnd, :includes_storage, :actor)
+                :area_m2, :unit_price_vnd, :includes_storage, :actor,
+                :pricing_mode, CAST(:price_tiers AS JSONB), :deposit_due_vnd)
         RETURNING rental_id
     """), {**params, "actor": g.current_user["username"]}).scalar_one()
     result = _serialize(_rental(rental_id), today)
@@ -257,7 +289,8 @@ def return_rental(rental_id):
     if row["includes_storage"]:
         g.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('billing_storage_coverage'))"))
     if g.db.execute(text("""
-        SELECT 1 FROM billing_events WHERE rental_id=:id AND service_date>=:day LIMIT 1
+        SELECT 1 FROM billing_events WHERE rental_id=:id AND reference_table='BILLING_RENTAL'
+        AND service_date>=:day LIMIT 1
     """), {"id": rental_id, "day": when}).scalar():
         return _error("rental_return_conflict", 409)
     g.db.execute(text("UPDATE billing_rentals SET returned_on=:day, returned_by=:actor WHERE rental_id=:id"),
@@ -286,17 +319,32 @@ def bill_rental(rental_id):
     if (through - row["starts_on"]).days > 3659:
         return _error("rental_invalid_dates")
     quantity = row["area_m2"] or Decimal(1)
-    amount = (quantity * row["unit_price_vnd"]).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     result = g.db.execute(text("""
-        WITH generated AS (
+        WITH days AS (
+            SELECT day::date AS service_date, extract(day FROM day) AS day_of_month,
+                   extract(day FROM date_trunc('month', day) + interval '1 month - 1 day') AS month_days,
+                   day::date - CAST(:starts AS date) + 1 AS rental_day
+            FROM generate_series(CAST(:starts AS timestamp), CAST(:through AS timestamp), interval '1 day') day
+        ), prices AS (
+            SELECT service_date,
+                   CASE WHEN :mode='monthly' THEN
+                       round(CAST(:price AS numeric) * day_of_month / month_days)
+                       - round(CAST(:price AS numeric) * (day_of_month-1) / month_days)
+                   ELSE coalesce((
+                     SELECT unit_price_vnd FROM jsonb_to_recordset(CAST(:tiers AS jsonb))
+                         AS tier(from_day integer, unit_price_vnd bigint)
+                     WHERE tier.from_day<=rental_day ORDER BY tier.from_day DESC LIMIT 1
+                   ), CAST(:price AS numeric)) END AS price
+            FROM days
+        ), generated AS (
             INSERT INTO billing_events (
                 customer_id, warehouse_id, event_type, reference_table, reference_id, service_date,
                 quantity, unit_price, amount, rental_id
             )
-            SELECT cc.customer_id, :warehouse, :type, 'BILLING_RENTAL', :rental, day::date,
-                   :quantity, :price, :amount, :rental
+            SELECT cc.customer_id, :warehouse, :type, 'BILLING_RENTAL', :rental, service_date,
+                   :quantity, price, round(:quantity * price), :rental
             FROM customer_contracts cc
-            CROSS JOIN generate_series(CAST(:starts AS timestamp), CAST(:through AS timestamp), interval '1 day') day
+            CROSS JOIN prices
             WHERE cc.contract_id=:contract
             ON CONFLICT (event_type, reference_table, reference_id, service_date)
                 WHERE reference_table IS NOT NULL AND reference_id IS NOT NULL
@@ -306,10 +354,73 @@ def bill_rental(rental_id):
         SELECT count(*) AS days, COALESCE(sum(amount),0) AS total FROM generated
     """), {
         "warehouse": row["warehouse_id"], "type": "SPACE_RENTAL_DAY" if row["kind"] == "space" else "PALLET_RENTAL_DAY",
-        "rental": rental_id, "quantity": quantity, "price": row["unit_price_vnd"], "amount": amount,
+        "rental": rental_id, "quantity": quantity, "price": row["unit_price_vnd"],
+        "mode": row["pricing_mode"], "tiers": json.dumps(row["price_tiers"]),
         "starts": row["starts_on"], "through": through, "contract": row["contract_id"],
     }).mappings().one()
     if result["total"] > LIMIT_VND:
         return _error("rental_amount_out_of_range")
     g.db.commit()
     return jsonify(created_days=result["days"], amount_vnd=int(result["total"]))
+
+
+@admin_bp.get(PREFIX + "/<int:rental_id>/transactions")
+@require_auth
+@require_admin_or_page_permission("billing")
+@with_db
+def rental_transactions(rental_id):
+    if _rental(rental_id) is None:
+        return _error("rental_not_found", 404)
+    rows = g.db.execute(text("""
+        SELECT kind,amount_vnd,note,created_by,created_at FROM billing_rental_transactions
+        WHERE rental_id=:id ORDER BY transaction_id DESC
+    """), {"id": rental_id}).mappings()
+    return jsonify(transactions=[{**row, "created_at": row["created_at"].isoformat()} for row in rows])
+
+
+@admin_bp.post(PREFIX + "/<int:rental_id>/transactions")
+@require_auth
+@require_admin_or_page_permission("billing")
+@with_db
+def record_rental_transaction(rental_id):
+    try:
+        fields = _body(RentalTransaction)
+    except ValidationError:
+        return _error("validation_error")
+    note = fields.note.strip()
+    if not note:
+        return _error("validation_error")
+    row = _rental(rental_id, lock=True)
+    if row is None:
+        return _error("rental_not_found", 404)
+    params = {**fields.model_dump(), "note": note, "id": rental_id, "actor": g.current_user["username"]}
+    prior = g.db.execute(text("""
+        SELECT kind, amount_vnd, note FROM billing_rental_transactions WHERE rental_id=:id AND request_id=:request_id
+    """), params).mappings().first()
+    if prior is not None:
+        if any(prior[key] != params[key] for key in ("kind", "amount_vnd", "note")):
+            return _error("rental_transaction_conflict", 409)
+        return jsonify(rental=_serialize(row, _today()))
+    # Read the ledger in a fresh statement after waiting for the rental lock.
+    row = _rental(rental_id)
+    balance = row["deposit_balance_vnd"]
+    if ((fields.kind == "collect" and (balance + fields.amount_vnd > row["deposit_due_vnd"] or row["returned_on"]))
+            or (fields.kind == "refund" and fields.amount_vnd > balance)):
+        return _error("rental_deposit_balance", 409)
+    today = _today()
+    if fields.kind == "damage" and (row["starts_on"] > today or row["returned_on"] == row["starts_on"]):
+        return _error("rental_invalid_dates", 409)
+    tx = g.db.execute(text("""
+        INSERT INTO billing_rental_transactions (rental_id,request_id,kind,amount_vnd,note,created_by)
+        VALUES (:id,:request_id,:kind,:amount_vnd,:note,:actor) RETURNING transaction_id
+    """), params).scalar_one()
+    if fields.kind == "damage":
+        g.db.execute(text("""
+            INSERT INTO billing_events (customer_id,warehouse_id,event_type,reference_table,reference_id,
+                                        service_date,quantity,unit_price,amount,rental_id)
+            VALUES (:customer,:warehouse,'RENTAL_DAMAGE','BILLING_RENTAL_TRANSACTION',:tx,
+                    :today,1,:amount_vnd,:amount_vnd,:id)
+        """), {**params, "tx": tx, "today": today, "customer": row["customer_id"], "warehouse": row["warehouse_id"]})
+    result = _serialize(_rental(rental_id), today)
+    g.db.commit()
+    return jsonify(rental=result), 201

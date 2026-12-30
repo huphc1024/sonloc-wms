@@ -9,7 +9,7 @@ const OPTIONS = [
 ];
 
 /** Two-button VI / EN switch. The choice is stored on the device. */
-export default function LanguageToggle({ style }) {
+export default function LanguageToggle({ style, activeColors = colors }) {
   const { locale, setLocale, t } = useLocale();
   return (
     <View style={[styles.row, style]} accessibilityRole="radiogroup">
@@ -21,9 +21,9 @@ export default function LanguageToggle({ style }) {
             onPress={() => setLocale(o.code)}
             accessibilityRole="radio"
             accessibilityState={{ selected: active }}
-            style={[styles.btn, active && styles.btnActive]}
+            style={[styles.btn, active && { backgroundColor: activeColors.accent, borderColor: activeColors.accent }]}
           >
-            <Text style={[styles.label, active && styles.labelActive]}>{t(o.labelKey)}</Text>
+            <Text style={[styles.label, active && { color: activeColors.onAccent }]}>{t(o.labelKey)}</Text>
           </Pressable>
         );
       })}
@@ -40,7 +40,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  btnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   label: { color: colors.textPrimary, fontSize: 12, fontWeight: '600' },
-  labelActive: { color: colors.onAccent },
 });

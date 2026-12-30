@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import useGoogleMap, { fitMap, mapPoint } from '../components/useGoogleMap.js';
 import { api } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
 import RoutePlanner from '../components/RoutePlanner.jsx';
@@ -19,87 +18,60 @@ const EMPTY = {
   status: 'new', needs: 'unknown', notes: '', follow_up_on: '',
 };
 
-function fitPoints(map, rows) {
-  if (rows.length === 1) map.setView([rows[0].latitude, rows[0].longitude], 15);
-  else if (rows.length > 1) map.fitBounds(rows.map((row) => [row.latitude, row.longitude]), {
-    padding: [30, 30], maxZoom: 15,
-  });
-}
-
 export function ProspectMap({ rows, selected, draft, pickPoint, onPick, onSelect }) {
   const { t } = useLocale();
-  const element = useRef(null);
-  const state = useRef(null);
+  const { element, map, maps, error } = useGoogleMap();
   const initialized = useRef(false);
-  const [tilesFailed, setTilesFailed] = useState(false);
+
+  function fit() {
+    fitMap(map, maps, rows.map((row) => mapPoint([row.latitude, row.longitude])));
+  }
 
   useEffect(() => {
-    const map = L.map(element.current).setView([10.7769, 106.7009], 12);
-    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', // i18n-ignore
-      referrerPolicy: 'strict-origin-when-cross-origin',
+    if (!map) return;
+    const markers = rows.map((row) => {
+      const marker = new maps.Marker({
+        map, title: row.name, position: mapPoint([row.latitude, row.longitude]),
+        zIndex: selected === row.id ? 1 : 0,
+        icon: { path: maps.SymbolPath.CIRCLE, scale: selected === row.id ? 10 : 7,
+          fillColor: COLORS[row.status] || COLORS.new, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 },
+      });
+      const click = marker.addListener('click', () => onSelect(row));
+      return { marker, click };
     });
-    tiles.on('tileerror', () => setTilesFailed(true));
-    tiles.on('tileload', () => setTilesFailed(false));
-    tiles.addTo(map);
-    state.current = { map, pins: L.layerGroup().addTo(map), cursor: L.layerGroup().addTo(map) };
-    return () => {
-      initialized.current = false;
-      state.current = null;
-      map.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    const { map, pins } = state.current;
-    pins.clearLayers();
-    for (const row of rows) {
-      const marker = L.marker([row.latitude, row.longitude], {
-        icon: L.divIcon({
-          className: 'prospect-pin' + (selected === row.id ? ' is-selected' : ''),
-          html: '<span></span>', iconSize: [22, 22], iconAnchor: [11, 11],
-        }),
-        title: row.name,
-        alt: row.name,
-      }).addTo(pins);
-      marker.getElement()?.style.setProperty('--pin-color', COLORS[row.status] || COLORS.new);
-      marker.getElement()?.setAttribute('aria-label', row.name);
-      marker.on('click', () => onSelect(row));
-    }
     if (!initialized.current && rows.length) {
       initialized.current = true;
-      fitPoints(map, rows);
+      fitMap(map, maps, rows.map((row) => mapPoint([row.latitude, row.longitude])));
     }
-  }, [rows, selected, onSelect]);
+    return () => markers.forEach(({ marker, click }) => { click.remove(); marker.setMap(null); });
+  }, [map, maps, rows, selected, onSelect]);
 
   useEffect(() => {
-    const { map, cursor } = state.current;
-    cursor.clearLayers();
-    if (!draft) return;
-    L.circleMarker(draft, { radius: 9, color: '#102641', fillColor: '#55d4d8', fillOpacity: 1 })
-      .addTo(cursor);
-    if (!map.getBounds().contains(draft)) map.panTo(draft, { animate: false });
-  }, [draft]);
+    if (!map || !draft) return;
+    const position = mapPoint(draft);
+    const cursor = new maps.Circle({ map, center: position, radius: 90,
+      fillColor: '#55d4d8', fillOpacity: 0.7, strokeColor: '#102641', clickable: false });
+    if (!map.getBounds()?.contains(position)) map.panTo(position);
+    return () => cursor.setMap(null);
+  }, [map, maps, draft]);
 
   useEffect(() => {
-    const { map } = state.current;
-    if (!pickPoint) return;
-    const setPoint = ({ latlng }) => onPick(latlng.lat, latlng.wrap().lng);
-    map.on('click', setPoint);
-    return () => map.off('click', setPoint);
-  }, [pickPoint, onPick]);
+    if (!map || !pickPoint) return;
+    const click = map.addListener('click', ({ latLng }) => {
+      if (latLng) onPick(latLng.lat(), latLng.lng());
+    });
+    return () => click.remove();
+  }, [map, pickPoint, onPick]);
 
   return (
     <section className="prospect-map-section">
       <div className="prospect-map-toolbar">
-        <button type="button" className="btn btn-sm" disabled={!rows.length}
-          onClick={() => fitPoints(state.current.map, rows)}>{t('prospects.fit')}</button>
+        <button type="button" className="btn btn-sm" disabled={!map || !rows.length}
+          onClick={fit}>{t('prospects.fit')}</button>
         {pickPoint && <span role="status">{t('prospects.pickHint')}</span>}
-        {tilesFailed && <span role="status">{t('prospects.tilesUnavailable')}</span>}
+        {error && <span role="status">{t(error === 'mapNotConfigured' ? 'routePlanner.mapNotConfigured' : 'prospects.tilesUnavailable')}</span>}
       </div>
-      <div ref={element} className={'prospect-map' + (pickPoint ? ' prospect-map--picking' : '')}
-        aria-label={t('prospects.map')} />
+      <div ref={element} className="prospect-map" aria-label={t('prospects.map')} />
     </section>
   );
 }
@@ -267,7 +239,7 @@ export default function Prospects() {
   );
 
   return (
-    <div>
+    <div className="prospects-page">
       <PageHeader title={t('nav.prospects')}>
         <button type="button" className="btn" aria-expanded={planningRoute} onClick={() => setPlanningRoute(!planningRoute)}>
           {t('routePlanner.survey')}
@@ -295,7 +267,7 @@ export default function Prospects() {
       </form>
       {failure && <p role="alert">{t('prospects.' + failure)}</p>}{/* i18n-ignore */}
       {!current && !failure && <p role="status">{t('common.loading')}</p>}
-      {!failure && <div className="prospects-workspace">
+      {!failure && <div className={`prospects-workspace${planningRoute ? ' prospects-workspace--planning' : ''}`}>
         {planningRoute ? <RoutePlanner points={routePoints} endpoint={BASE + '/route-preview'}
           onMove={(index, delta) => setRoutePoints((previous) => moveRoutePoint(previous, index, delta))}
           onRemove={(id) => setRoutePoints((previous) => previous.filter((row) => row.id !== id))} /> : (

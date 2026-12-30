@@ -5,9 +5,12 @@ inventory overview, CSV import, and dashboard stats.
 """
 
 import logging
+import os
 
 from flask import Blueprint, g, jsonify
 from sqlalchemy.exc import IntegrityError
+from middleware.auth_middleware import require_auth, require_admin_or_page_permission
+from services.route_preview import routing_provider
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -17,6 +20,15 @@ VALID_ROLES = ("ADMIN", "USER")
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@admin_bp.get("/maps/config")
+@require_auth
+@require_admin_or_page_permission("delivery-trips", "prospect-survey")
+def maps_config():
+    return jsonify(provider=routing_provider(), browser_key=os.environ.get("WMS_GOOGLE_MAPS_BROWSER_KEY", "").strip()), 200, {
+        "Cache-Control": "no-store",
+    }
 
 
 @admin_bp.errorhandler(IntegrityError)
@@ -60,6 +72,7 @@ from routes.admin import (  # noqa: E402, F401
     admin_items,
     admin_notifications,
     admin_orders,
+    admin_rma_discrepancies,
     admin_pick_batches,
     admin_pos,
     admin_prospects,

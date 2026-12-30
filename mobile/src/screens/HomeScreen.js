@@ -22,6 +22,8 @@ import { useLocale } from '../i18n/locale.js';
 import LanguageToggle from '../components/LanguageToggle';
 
 const FUNCTIONS = [
+  { key: 'driverGps', labelKey: 'driverGps.title', subKey: 'driverGps.subtitle', screen: 'DriverLocation', accent: 'gray' }, // i18n-ignore: screen name
+  { key: 'staffTime', labelKey: 'staffTime.title', subKey: 'staffTime.subtitle', screen: 'StaffTime', accent: 'gray' }, // i18n-ignore: screen name
   { key: 'pick', labelKey: 'home.fn.pick.label', subKey: 'home.fn.pick.sub', screen: 'PickScan', accent: 'red' }, // i18n-ignore: screen names / accent codes
   { key: 'pack', labelKey: 'home.fn.pack.label', subKey: 'home.fn.pack.sub', screen: 'Pack', accent: 'red' }, // i18n-ignore: screen names / accent codes
   { key: 'receive', labelKey: 'home.fn.receive.label', subKey: 'home.fn.receive.sub', screen: 'Receive', accent: 'copper' }, // i18n-ignore: screen names / accent codes
@@ -44,6 +46,8 @@ export default function HomeScreen({ navigation }) {
   const { t } = useLocale();
   const { user, warehouseId, logout, switchWarehouse } = useAuth();
   const [allowedFunctions, setAllowedFunctions] = useState([]);
+  const [hasDriverTrips, setHasDriverTrips] = useState(false);
+  const [hasStaffTime, setHasStaffTime] = useState(false);
   const [badges, setBadges] = useState({});
   const [warehouses, setWarehouses] = useState([]);
   const [warehouseCode, setWarehouseCode] = useState('');
@@ -138,6 +142,14 @@ export default function HomeScreen({ navigation }) {
     useCallback(() => {
       loadData();
       getStoredApiUrl().then(setServerUrl);
+      let focused = true;
+      client.get('/api/admin/delivery-trips/my-gps').then(({ data }) => {
+        if (focused) setHasDriverTrips(data.trips.length > 0);
+      }).catch(() => { if (focused) setHasDriverTrips(false); });
+      client.get('/api/admin/attendance/access').then(({ data }) => {
+        if (focused) setHasStaffTime(data.punch === true);
+      }).catch(() => { if (focused) setHasStaffTime(false); });
+      return () => { focused = false; };
     }, [loadData])
   );
 
@@ -200,7 +212,9 @@ export default function HomeScreen({ navigation }) {
   // warehouse locator, not an operational privilege like pick/receive.
   // Gate is available to any authenticated floor user (check-in is low-privilege).
   const visibleFunctions = FUNCTIONS.filter(
-    (fn) => fn.key === 'map' || fn.key === 'map3d' || fn.key === 'gate' || allowedFunctions.includes(fn.key)
+    (fn) => fn.key === 'map' || fn.key === 'map3d' || fn.key === 'gate'
+      || (fn.key === 'driverGps' && hasDriverTrips) || (fn.key === 'staffTime' && hasStaffTime)
+      || allowedFunctions.includes(fn.key)
   );
 
   const getBadgeCount = (key) => badges[key] || 0;

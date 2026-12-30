@@ -789,6 +789,29 @@ a {
 
 /* ── Page Header ──────────────────────────────── */
 
+@media (max-width: 680px) {
+  .app-layout:has(.prospects-workspace--planning) {
+    --sidebar-width: 0px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-layout:has(.prospects-workspace--planning) .sidebar { display: none; }
+  .app-layout:has(.prospects-workspace--planning) .topbar {
+    gap: 6px;
+    padding-right: 8px;
+  }
+  .app-layout:has(.prospects-workspace--planning) .topbar-logo {
+    flex-basis: auto;
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 16px;
+  }
+  .app-layout:has(.prospects-workspace--planning) .topbar-version,
+  .app-layout:has(.prospects-workspace--planning) .topbar-breadcrumb,
+  .app-layout:has(.prospects-workspace--planning) .topbar-search { display: none; }
+  .app-layout:has(.prospects-workspace--planning) .content { min-width: 0; padding: 12px; }
+}
+
 .page-header {
   display: flex;
   align-items: center;

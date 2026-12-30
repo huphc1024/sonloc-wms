@@ -21,4 +21,9 @@
 .prospect-item[aria-pressed=true]{border-color:#1766b2}
 .prospect-item span{font-size:13px;overflow-wrap:anywhere}
 @media(max-width:835px){.prospects-workspace{grid-template-columns:minmax(0,1fr)}.prospect-map{height:335px}}
-@media(max-width:450px){.prospects-filter .prospect-field{min-width:min(135px,100%);flex:1 1 135px}.prospect-map{height:280px}}
+@media(max-width:450px){
+  .prospects-page .page-header{align-items:flex-start;flex-direction:column;gap:10px}
+  .prospects-page .page-header-actions{flex-wrap:wrap;width:100%}
+  .prospects-filter .prospect-field{min-width:min(135px,100%);flex:1 1 135px}
+  .prospect-map{height:280px}
+}

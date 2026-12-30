@@ -21,7 +21,7 @@ def case(_db_transaction):
     }
 
 
-def operator(db, client, warehouse_id, grant=True):
+def operator(db, client, warehouse_id, grant=True, review=False):
     name = "qa-" + uuid.uuid4().hex[:8]
     password = uuid.uuid4().hex
     uid = db.execute(text("""
@@ -32,6 +32,9 @@ def operator(db, client, warehouse_id, grant=True):
     if grant:
         db.execute(text("INSERT INTO user_page_permissions (user_id,page_key) VALUES (:uid,'sales-orders')"),
                    {"uid": uid})
+    if review:
+        db.execute(text("INSERT INTO user_page_permissions (user_id,page_key) VALUES (:uid,'rma-discrepancy-resolve')"),
+                   {"uid": uid})
     result = client.post("/api/auth/login", json={"username": name, "password": password})
     return {"Authorization": "Bearer " + result.get_json()["token"]}
 
@@ -41,6 +44,31 @@ def stock(db, item):
         SELECT bin_id, quantity_on_hand, quantity_allocated
           FROM inventory WHERE item_id=:item ORDER BY bin_id
     """), {"item": item}).all()
+
+
+def test_shortage_review_closes_only_missing_units(client, case, _db_transaction):
+    db = _db_transaction
+    path, item, receipt = case
+    reporter = operator(db, client, 1, review=True)
+    reviewer = operator(db, client, 1, review=True)
+    wrong_warehouse = operator(db, client, 2, review=True)
+    base = path + "/rma-discrepancies"
+    form = {"so_line_id": receipt["so_line_id"], "request_id": str(uuid.uuid4()),
+            "kind": "short", "quantity": 1, "note": "Only two delivered"}
+    part = {**receipt, "received_qty": 2, "good_qty": 2}
+    assert client.post(path + "/receive-return", headers=reporter, json=part).status_code == 200
+    recorded = client.post(base, headers=reporter, json=form)
+    assert recorded.status_code == 201, recorded.json
+    resolution = f"{base}/{recorded.json['discrepancy_id']}/review"
+    review = {"decision": "close_short", "note": "Confirmed with shipping contact"}
+    assert client.post(resolution, headers=reporter, json=review).status_code == 403
+    assert client.post(resolution, headers=wrong_warehouse, json=review).status_code == 404
+    result = client.post(resolution, headers=reviewer, json=review)
+    assert result.status_code == 200, result.json
+    detail = client.get(path, headers=reviewer).json
+    assert detail["sales_order"]["status"] == "CLOSED"
+    assert detail["lines"][0]["rma_short_closed_qty"] == 1
+    assert stock(db, item) == [(1, 2, 0)]
 
 
 def test_split_history_replay_and_putaway(client, auth_headers, case, _db_transaction):

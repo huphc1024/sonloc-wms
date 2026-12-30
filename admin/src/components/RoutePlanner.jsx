@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import useGoogleMap, { fitMap, loadMapConfig, mapPoint } from './useGoogleMap.js';
+import OpenStreetRouteMap from './OpenStreetRouteMap.jsx';
 import { api } from '../api.js';
 import { useLocale } from '../i18n/locale.jsx';
 import { ROUTE_POINT_LIMIT } from './routePlannerOrder.js';
@@ -13,88 +13,91 @@ function coordinates(point) {
   return Math.abs(lat) <= 85 && Math.abs(lng) <= 180 ? [lat, lng] : null;
 }
 
-function RouteMap({ positions, road, onPick, label }) {
-  const container = useRef(null);
-  const state = useRef(null);
+function GoogleRouteMap({ positions, road, onPick, label }) {
+  const { t } = useLocale();
+  const { element, map, maps, error } = useGoogleMap();
 
   useEffect(() => {
-    const map = L.map(container.current, { scrollWheelZoom: false, zoomAnimation: false }).setView([10.7769, 106.7009], 12);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>', // i18n-ignore
-      referrerPolicy: 'strict-origin-when-cross-origin',
-    }).addTo(map);
-    state.current = { map, overlay: L.layerGroup().addTo(map) };
-    const resize = new ResizeObserver(() => map.invalidateSize({ pan: false }));
-    resize.observe(container.current);
-    return () => { resize.disconnect(); map.remove(); };
-  }, []);
+    if (!map) return;
+    const markers = positions.flatMap((point, index) => point
+      ? [new maps.Marker({ map, position: mapPoint(point), label: String(index + 1), clickable: false })]
+      : []);
+    const path = (road?.line || []).map(mapPoint);
+    const line = road && new maps.Polyline({ map, path, strokeColor: '#1766b2', strokeWeight: 4 });
+    fitMap(map, maps, [...positions.filter(Boolean).map(mapPoint), ...path]);
+    return () => {
+      markers.forEach((marker) => marker.setMap(null));
+      line?.setMap(null);
+    };
+  }, [map, maps, positions, road]);
 
   useEffect(() => {
-    const { map, overlay } = state.current;
-    overlay.clearLayers();
-    const style = { color: '#1766b2', weight: 4 };
-    if (road) L.polyline(road.line, style).addTo(overlay);
-    positions.forEach((point, index) => {
-      if (!point) return;
-      L.marker(point, { keyboard: false, interactive: false, icon: L.divIcon({
-        className: 'route-planner-pin', html: String(index + 1), iconSize: [28, 28], iconAnchor: [14, 14],
-      }) }).addTo(overlay);
+    if (!map || !onPick) return;
+    const listener = map.addListener('click', ({ latLng }) => {
+      if (latLng) onPick(latLng.lat().toFixed(6), latLng.lng().toFixed(6));
     });
-    const visible = [...positions.filter(Boolean), ...(road?.line || [])];
-    if (visible.length) map.fitBounds(visible, { padding: [24, 24], maxZoom: 15, animate: false });
-  }, [positions, road]);
+    return () => listener.remove();
+  }, [map, onPick]);
 
-  useEffect(() => {
-    if (!onPick) return;
-    const { map } = state.current;
-    const pick = ({ latlng }) => onPick(latlng.lat.toFixed(6), latlng.wrap().lng.toFixed(6));
-    map.on('click', pick);
-    return () => map.off('click', pick);
-  }, [onPick]);
-
-  return <div ref={container} role="region" aria-label={label} className={`route-planner-map${onPick ? ' route-planner-map--pick' : ''}`} />;
+  return <>
+    <div ref={element} role="region" aria-label={label} className="route-planner-map" />
+    {error && <p role="status">{t(error === 'mapNotConfigured' ? 'routePlanner.mapNotConfigured' : 'routePlanner.tilesUnavailable')}</p>}
+  </>;
 }
 
-function RouteView({ points, endpoint, pick }) {
+function RouteView({ points, endpoint, pick, onOptimize, signature }) {
   const { t, locale } = useLocale();
-  const [road, setRoad] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [provider, setProvider] = useState('');
+  const [result, setResult] = useState(null);
+  const current = result?.signature === signature ? result : {};
+  const { road, busy, error } = current;
   const active = useRef(null);
-  const positions = useMemo(() => points.map(coordinates), [points]);
+  const positions = useMemo(() => JSON.parse(signature).map(([, point]) => point), [signature]);
   const canCalculate = positions.length >= 2 && positions.length <= ROUTE_POINT_LIMIT && positions.every(Boolean);
-  useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => () => active.current?.abort(), [signature]);
+  useEffect(() => {
+    let active = true;
+    loadMapConfig().then((config) => {
+      if (active) setProvider(config.provider || 'google');
+    }).catch(() => {
+      if (active) setProvider('unavailable');
+    });
+    return () => { active = false; };
+  }, []);
 
-  async function calculate() {
+  async function calculate(optimize = false) {
     const controller = new AbortController();
     active.current = controller;
-    setError('');
-    setBusy(true);
+    setResult({ signature, busy: true });
     try {
-      const res = await api.post(endpoint, { points: positions }, { signal: controller.signal });
+      const res = await api.post(endpoint, { points: positions, ...(optimize && { optimize }) }, { signal: controller.signal });
       const body = await res?.json();
       if (controller.signal.aborted) return;
-      setRoad(res?.ok ? body : null);
-      if (!res?.ok) setError(body?.error === 'route_not_configured' ? 'notConfigured' : 'unavailable'); // i18n-ignore
+      if (res?.ok && optimize) {
+        onOptimize(body.stop_order.map((index) => points[index].id));
+      }
+      const error = res?.ok ? '' : body?.error === 'route_not_configured' ? 'notConfigured' : 'unavailable'; // i18n-ignore
+      setResult({ signature, road: res?.ok && !optimize ? body : null, error });
     } catch {
-      if (!controller.signal.aborted) { setRoad(null); setError('unavailable'); } // i18n-ignore
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setResult({ signature, error: 'unavailable' }); // i18n-ignore
     }
   }
 
   const format = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   return (
     <div className="route-planner-view">
-      <RouteMap positions={positions} road={road} onPick={pick} label={t('routePlanner.map')} />
+      {provider === 'osrm' && <OpenStreetRouteMap positions={positions} road={road} onPick={pick} label={t('routePlanner.map')} />}
+      {provider === 'google' && <GoogleRouteMap positions={positions} road={road} onPick={pick} label={t('routePlanner.map')} />}
+      {provider === 'unavailable' && <p role="status">{t('routePlanner.tilesUnavailable')}</p>}
       <div className="route-planner-toolbar">
-        <button type="button" className="btn btn-primary" disabled={!canCalculate || busy} onClick={calculate}>
+        <button type="button" className="btn btn-primary" disabled={!canCalculate || busy} onClick={() => calculate()}>
           {t(busy ? 'routePlanner.calculating' : 'routePlanner.driving')}
         </button>
+        {onOptimize && <button type="button" className="btn" disabled={!canCalculate || points.length < 3 || busy}
+          onClick={() => calculate(true)}>{t('routePlanner.optimize')}</button>}
         {road && <>
           <span role="status">{t('routePlanner.metrics', { distance: format.format(road.distance_m / 1000), minutes: format.format(road.duration_s / 60) })}</span>
-          <a href="https://project-osrm.org/" target="_blank" rel="noreferrer">OSRM</a>
+          {provider === 'osrm' && <a href="https://project-osrm.org/" target="_blank" rel="noreferrer">OSRM</a>}
         </>}
         {!road && !error && !busy && positions.length <= ROUTE_POINT_LIMIT && <span role="status">
           {t(canCalculate ? 'routePlanner.ready' : 'routePlanner.needPoints')}
@@ -107,7 +110,7 @@ function RouteView({ points, endpoint, pick }) {
   );
 }
 
-export default function RoutePlanner({ points, endpoint, onMove, onRemove, onPlace, fixedStart = false }) {
+export default function RoutePlanner({ points, endpoint, onMove, onRemove, onPlace, onOptimize, fixedStart = false }) {
   const { t } = useLocale();
   const [editing, setEditing] = useState(null);
   const current = points.find((point) => point.id === editing);
@@ -156,7 +159,7 @@ export default function RoutePlanner({ points, endpoint, onMove, onRemove, onPla
           </label>
         </div>}
       </div>
-      <RouteView key={signature} points={points} endpoint={endpoint}
+      <RouteView signature={signature} points={points} endpoint={endpoint} onOptimize={onOptimize}
         pick={current && onPlace ? (lat, lng) => { onPlace(current.id, lat, lng); setEditing(null); } : null} />
     </section>
   );

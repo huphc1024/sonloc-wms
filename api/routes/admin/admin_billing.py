@@ -162,7 +162,7 @@ def _create_invoice_from_unbilled(
 @with_db
 def create_billing_event(validated):
     data = validated.model_dump()
-    if (data["event_type"].strip().upper() in {"SPACE_RENTAL_DAY", "PALLET_RENTAL_DAY"}
+    if (data["event_type"].strip().upper() in {"SPACE_RENTAL_DAY", "PALLET_RENTAL_DAY", "RENTAL_DAMAGE"}
             or (data.get("reference_table") or "").strip().upper() == "BILLING_RENTAL"):
         return jsonify(error="reserved_rental_event"), 400
     if (data["event_type"] == "STORAGE_DAY" and data.get("reference_table") == "PALLET"

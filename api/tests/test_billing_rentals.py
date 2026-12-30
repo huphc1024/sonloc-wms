@@ -53,6 +53,46 @@ def _post(client, headers, body, suffix=""):
     return client.post(RENTALS + suffix, json=body, headers=headers)
 
 
+def test_monthly_tiered_and_separate_deposit_ledger(client, auth_headers, data):
+    db, clock, _, contract, _, zone, pallet = data
+    monthly = _post(client, auth_headers, _lease(
+        contract, zone_id=zone, starts_on="2027-01-01", ends_on="2027-02-01",
+        pricing_mode="monthly", unit_price_vnd=1000001, deposit_due_vnd=200000,
+    ))
+    assert monthly.status_code == 201, monthly.json
+    rental = monthly.json["rental"]["rental_id"]
+    tiered = _post(client, auth_headers, _lease(
+        contract, kind="pallet", pallet_id=pallet, unit="PALLET_DAY", pricing_mode="tiered",
+        unit_price_vnd=10000, price_tiers=[{"from_day": 3, "unit_price_vnd": 8000}],
+    ))
+    assert tiered.status_code == 201, tiered.json
+
+    clock[0] = date(2027, 2, 1)
+    billing = f"/{rental}/bill"
+    first = _post(client, auth_headers, {"through": "2027-01-15"}, billing).json
+    last = _post(client, auth_headers, {"through": "2027-01-31"}, billing).json
+    assert first["created_days"] + last["created_days"] == 31
+    assert first["amount_vnd"] + last["amount_vnd"] == 1000001
+    tier_url = "/{}/bill".format(tiered.json["rental"]["rental_id"])
+    assert _post(client, auth_headers, {"through": "2027-01-05"}, tier_url).json["amount_vnd"] == 36000
+
+    tx_url = f"/{rental}/transactions"
+    collect = {"request_id": str(uuid4()), "kind": "collect", "amount_vnd": 200000, "note": "Deposit receipt"}
+    assert _post(client, auth_headers, collect, tx_url).status_code == 201
+    assert _post(client, auth_headers, collect, tx_url).status_code == 200
+    assert _post(client, auth_headers, {**collect, "request_id": str(uuid4())}, tx_url).status_code == 409
+    assert _post(client, auth_headers, {**collect, "request_id": str(uuid4()), "kind": "refund",
+                                       "amount_vnd": 200001}, tx_url).status_code == 409
+    for kind in ("refund", "damage"):
+        result = _post(client, auth_headers, {**collect, "kind": kind, "request_id": str(uuid4()),
+                                             "amount_vnd": 50000}, tx_url)
+        assert result.status_code == 201, result.json
+        assert result.json["rental"]["deposit_balance_vnd"] == 150000
+    assert db.execute(text("""
+        SELECT event_type, count(*) FROM billing_events WHERE rental_id=:id GROUP BY event_type ORDER BY event_type
+    """), {"id": rental}).all() == [("RENTAL_DAMAGE", 1), ("SPACE_RENTAL_DAY", 31)]
+
+
 def test_rental_billing_and_invoices_are_contract_scoped(client, auth_headers, data):
     db, clock, customer, contract, other, zone, _ = data
     result = _post(client, auth_headers, _lease(contract, zone_id=zone, unit="M2_DAY", area_m2="1.25"))

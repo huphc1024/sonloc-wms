@@ -7,6 +7,7 @@ import PageHeader from '../components/PageHeader.jsx';
 import Modal from '../components/Modal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import SalesOrderModal from '../components/SalesOrderModal.jsx';
+import PortalOrderReview from './PortalOrderReview.jsx';
 import OrderLineEditor from '../components/OrderLineEditor.jsx';
 import { emptyOrderLine, resolveOrderLines } from '../utils/orderLines.js';
 import { useLocale } from '../i18n/locale.jsx';
@@ -37,6 +38,7 @@ export default function SalesOrders() {
   // only under Settings > Manual Entry, which is not where anyone looks
   // for it when a customer phones an order in.
   const [createForm, setCreateForm] = useState(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [createError, setCreateError] = useState('');
   const [customers, setCustomers] = useState([]);
   const [customerLoadError, setCustomerLoadError] = useState(false);
@@ -186,10 +188,14 @@ export default function SalesOrders() {
   return (
     <div>
       <PageHeader title={t('nav.salesOrders')}>
+        <button type="button" className="btn" onClick={() => setReviewOpen(true)}>
+          {t('portalOrderReview.title')}
+        </button>
         <button className="btn btn-primary" onClick={openCreate}>
           {t('salesOrders.newOrder')}
         </button>
       </PageHeader>
+      {reviewOpen && <PortalOrderReview onClose={() => setReviewOpen(false)} onApproved={loadOrders} />}
       {successBanner && (
         <div
           role="status"

@@ -112,6 +112,8 @@ Admin opens the TO detail and clicks **Approve** on a pending submission row.
 
 Orders created after migration `100` default to `receipt_mode=partial`. Approval keeps the stock reserved until dispatch. Dispatch deducts the approved quantity at the source. Each destination receipt puts good stock into Staging and damaged stock into Quarantine. Surplus enters Staging only after acceptance. A transfer closes when every shipped unit has been received or written off and every exception has a decision. The current API records these operations in the audit log.
 
+The destination warehouse operator records each receipt. A separate destination supervisor with `transfer-receipt-resolve` makes the exception decision and gives a reason. Shortages can remain open for a later receipt or be written off. Damaged stock stays in Quarantine. Excess stock may be accepted into Staging or rejected for return.
+
 ### Event contract for partial transfers
 
 The three version 1 event types below cover partial transfers. Existing `inventorytransfer.completed/1` subscribers continue to receive the same events for bin moves and legacy approvals. Publishing starts with new operations after deployment, without historical backfill.

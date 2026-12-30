@@ -26,6 +26,8 @@ import TransferScreen from '../screens/TransferScreen';
 import MapScreen from '../screens/MapScreen';
 import ZoneMapScreen from '../screens/ZoneMapScreen';
 import RackMapScreen from '../screens/RackMapScreen';
+import DriverLocationScreen from '../screens/DriverLocationScreen';
+import StaffTimeScreen from '../screens/StaffTimeScreen';
 
 // The 3D view pulls in three.js, @react-three/fiber and expo-gl. Loaded on
 // first open so no other screen pays for it at startup.
@@ -102,6 +104,8 @@ export default function AppNavigator() {
               <Stack.Screen name="PackShip" component={PackShipScreen} />
               <Stack.Screen name="Pack" component={PackScreen} />
               <Stack.Screen name="Ship" component={ShipScreen} />
+              <Stack.Screen name="DriverLocation" component={DriverLocationScreen} />
+              <Stack.Screen name="StaffTime" component={StaffTimeScreen} />
               <Stack.Screen name="Count" component={CountScreen} />
               <Stack.Screen name="Transfer" component={TransferScreen} />
               <Stack.Screen name="Map" component={MapScreen} />
